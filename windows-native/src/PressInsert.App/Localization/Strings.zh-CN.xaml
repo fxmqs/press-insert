@@ -45,6 +45,8 @@
     <sys:String x:Key="Str.Library.Rename">重命名库</sys:String>
     <sys:String x:Key="Str.Library.Clear">清空库</sys:String>
     <sys:String x:Key="Str.Library.Delete">删除库</sys:String>
+    <sys:String x:Key="Str.Library.MoveEarlier">前移</sys:String>
+    <sys:String x:Key="Str.Library.MoveLater">后移</sys:String>
     <sys:String x:Key="Str.Library.NameLabel">库名称</sys:String>
     <sys:String x:Key="Str.Library.NamePlaceholder">输入库名称...</sys:String>
     <sys:String x:Key="Str.Library.ConfirmDeleteTitle">删除库</sys:String>
@@ -79,7 +81,9 @@
     <sys:String x:Key="Str.Content.Star">标星</sys:String>
     <sys:String x:Key="Str.Content.Unstar">取消标星</sys:String>
     <sys:String x:Key="Str.Content.SwapPosition">调整位置</sys:String>
-    <sys:String x:Key="Str.Content.Duplicate">复制条目</sys:String>
+    <sys:String x:Key="Str.Content.MoveToLibrary">移动到分组</sys:String>
+    <sys:String x:Key="Str.Content.NoOtherLibraries">（无其他分组）</sys:String>
+    <sys:String x:Key="Str.Content.Duplicate">创建副本</sys:String>
     <sys:String x:Key="Str.Content.MissingFile">文件缺失</sys:String>
     <sys:String x:Key="Str.Content.NewTooltip">新建内容 (Ctrl+N)</sys:String>
     <sys:String x:Key="Str.Content.ConfirmDeleteTitle">删除内容</sys:String>
@@ -263,4 +267,13 @@
     <sys:String x:Key="Str.Theme.ShortLight">浅色</sys:String>
     <sys:String x:Key="Str.Theme.ShortDark">深色</sys:String>
     <sys:String x:Key="Str.Theme.ShortSystem">跟随</sys:String>
+    <sys:String x:Key="Str.Card.TagFilterTooltip">点击按此标签筛选（再次点击取消）</sys:String>
+    <sys:String x:Key="Str.Card.TagFilterTooltipWithName">{0} · 点击按此标签筛选（再次点击取消）</sys:String>
+    <sys:String x:Key="Str.Toast.CardsMovedToLibrary">已将 {0} 条内容移动到「{1}」</sys:String>
+    <sys:String x:Key="Str.Toast.TargetLibraryFull">目标库「{0}」容量已达上限（最多 {1} 条），未执行移动。</sys:String>
+    <sys:String x:Key="Str.Toast.CopyFailed">复制到剪贴板失败。</sys:String>
+    <sys:String x:Key="Str.Toast.PasteIgnoredClipboardLibrary">剪贴板历史库会自动捕获剪贴板内容</sys:String>
+    <sys:String x:Key="Str.Toast.PasteEmptyClipboard">剪贴板暂无可粘贴的内容</sys:String>
+    <sys:String x:Key="Str.Toast.PastedToLibrary">已从剪贴板粘贴到「{0}」</sys:String>
+    <sys:String x:Key="Str.Toast.PastedFilesToLibrary">已从剪贴板粘贴 {0} 个文件到「{1}」</sys:String>
 </ResourceDictionary>

@@ -15,8 +15,16 @@ namespace PressInsert.App.ViewModels;
 
 public sealed record SelectionPinChip(string Label, bool ShowArrow);
 
+public sealed record TagFilterOption(string? TagValue, string DisplayName)
+{
+    public bool IsAll => TagValue is null;
+    public override string ToString() => DisplayName;
+}
+
 public sealed class MainViewModel : ObservableObject, IDisposable
 {
+    public const string CardDragDataFormat = "PressInsert.ContentCardIds";
+
     private readonly IAppServices _services;
     private readonly ThemeManager _themeManager;
     private readonly LocalizationService _loc;
@@ -27,6 +35,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private readonly List<long> _orderedSelectionIds = [];
     private readonly object _hotkeyTargetSync = new();
+    internal object ClipboardWriteGate { get; } = new();
     private long? _selectionAnchorId;
     private AppSettingsSnapshot _settings;
     private TargetWindowSnapshot? _hotkeyCapturedTarget;
@@ -52,7 +61,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private bool _matchRapidId = true;
     private bool _matchRapidAlias = true;
     private bool _matchNote = true;
-    private string _selectedTagFilter = string.Empty;
+    private string? _activeTagFilter;
     private SortMode _sortMode = SortMode.Manual;
     private SortDirection _sortDirection = SortDirection.Asc;
     private string _latestToastMessage = string.Empty;
@@ -114,6 +123,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         DuplicateSelectedCommand = new RelayCommand(DuplicateSelected);
         CopySelectedCommand = new RelayCommand(CopySelectedToClipboard);
         ToggleClipboardMonitoringCommand = new RelayCommand(ToggleClipboardMonitoring);
+        ToggleTagFilterCommand = new RelayCommand<string>(ToggleTagFilter);
         InsertSelectedCommand = new AsyncRelayCommand(InsertSelectedAsync);
     }
 
@@ -122,6 +132,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public Action<WindowBehavior>? WindowBehaviorChanged { get; set; }
     public Action<AppSettingsSnapshot>? SettingsApplied { get; set; }
     public Action? MinimizeAfterInsertRequested { get; set; }
+    public Func<IReadOnlyList<string>>? ClipboardFileListProvider { get; set; }
 
     public const long HotkeyTargetRaceGuardMs = 400;
 
@@ -200,6 +211,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public ObservableCollection<ContentCardViewModel> ContentList { get; } = [];
     public ObservableCollection<ContentCardViewModel> SearchResultsList { get; } = [];
     public ObservableCollection<string> AvailableTags { get; } = [];
+    public ObservableCollection<TagFilterOption> AvailableTagOptions { get; } = [];
     public ObservableCollection<ToastItemViewModel> Toasts { get; } = [];
     public ObservableCollection<SelectionPinChip> SelectedPinChips { get; } = [];
 
@@ -238,6 +250,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public RelayCommand DuplicateSelectedCommand { get; }
     public RelayCommand CopySelectedCommand { get; }
     public RelayCommand ToggleClipboardMonitoringCommand { get; }
+    public RelayCommand<string> ToggleTagFilterCommand { get; }
     public AsyncRelayCommand InsertSelectedCommand { get; }
 
     // Quick settings properties
@@ -548,10 +561,54 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         set { if (SetProperty(ref _matchNote, value)) OnSearchStateChanged(); }
     }
 
+    public string? ActiveTagFilter => _activeTagFilter;
+
+    public bool IsTagFilterActive => _activeTagFilter is not null;
+
+    public TagFilterOption? SelectedTagFilterOption
+    {
+        get
+        {
+            if (_activeTagFilter is null)
+            {
+                return AvailableTagOptions.FirstOrDefault(o => o.IsAll);
+            }
+            return AvailableTagOptions.FirstOrDefault(o =>
+                       !o.IsAll && string.Equals(o.TagValue, _activeTagFilter, StringComparison.OrdinalIgnoreCase))
+                   ?? AvailableTagOptions.FirstOrDefault(o => o.IsAll);
+        }
+        set => SetActiveTagFilter(value?.TagValue);
+    }
+
     public string SelectedTagFilter
     {
-        get => _selectedTagFilter;
-        set { if (SetProperty(ref _selectedTagFilter, value ?? string.Empty)) OnSearchStateChanged(); }
+        get => _activeTagFilter ?? AllTagsOptionLabel;
+        set
+        {
+            if (string.IsNullOrWhiteSpace(value) || string.Equals(value, AllTagsOptionLabel, StringComparison.Ordinal))
+            {
+                SetActiveTagFilter(null);
+            }
+            else
+            {
+                SetActiveTagFilter(value.Trim());
+            }
+        }
+    }
+
+    public void SetActiveTagFilter(string? tagValue)
+    {
+        var normalized = string.IsNullOrWhiteSpace(tagValue) ? null : tagValue.Trim();
+        if (string.Equals(_activeTagFilter, normalized, StringComparison.Ordinal))
+        {
+            return;
+        }
+        _activeTagFilter = normalized;
+        OnPropertyChanged(nameof(ActiveTagFilter));
+        OnPropertyChanged(nameof(IsTagFilterActive));
+        OnPropertyChanged(nameof(SelectedTagFilter));
+        OnPropertyChanged(nameof(SelectedTagFilterOption));
+        OnSearchStateChanged();
     }
 
     public SortMode SortMode
@@ -585,7 +642,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         !string.IsNullOrWhiteSpace(SearchQuery) ||
         SearchScope == SearchScope.Global ||
         FilterText || FilterUrl || FilterFile ||
-        (!string.IsNullOrWhiteSpace(SelectedTagFilter) && SelectedTagFilter != AllTagsOptionLabel);
+        IsTagFilterActive;
 
     public ObservableCollection<ContentCardViewModel> ActiveVisibleList =>
         IsSearchOrFilterActive ? SearchResultsList : ContentList;
@@ -694,14 +751,30 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         SelectLibrary(Libraries[nextIndex]);
     }
 
+    public bool CanReorderCustomLibrary(LibraryTabViewModel? tab, int delta)
+    {
+        if (tab is null || tab.IsClipboard || delta == 0) return false;
+        var customTabs = Libraries.Where(l => !l.IsClipboard).ToList();
+        var idx = customTabs.FindIndex(l => l.Id == tab.Id);
+        var targetIdx = idx + delta;
+        return idx >= 0 && targetIdx >= 0 && targetIdx < customTabs.Count;
+    }
+
     public void ReorderSelectedCustomLibrary(int delta)
     {
-        if (SelectedLibrary is null || SelectedLibrary.IsClipboard) return;
+        if (SelectedLibrary is not null)
+        {
+            ReorderCustomLibrary(SelectedLibrary, delta);
+        }
+    }
+
+    public bool ReorderCustomLibrary(LibraryTabViewModel? tab, int delta)
+    {
+        if (!CanReorderCustomLibrary(tab, delta)) return false;
 
         var customTabs = Libraries.Where(l => !l.IsClipboard).ToList();
-        var idx = customTabs.FindIndex(l => l.Id == SelectedLibrary.Id);
+        var idx = customTabs.FindIndex(l => l.Id == tab!.Id);
         var targetIdx = idx + delta;
-        if (idx < 0 || targetIdx < 0 || targetIdx >= customTabs.Count) return;
 
         (customTabs[idx], customTabs[targetIdx]) = (customTabs[targetIdx], customTabs[idx]);
         for (var i = 0; i < customTabs.Count; i++)
@@ -709,7 +782,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             _services.Database.UpdateLibraryPosition(customTabs[i].Id, i + 1);
         }
 
-        ReloadLibrariesAndContents(SelectedLibrary.Id);
+        ReloadLibrariesAndContents(SelectedLibrary?.Id);
+        return true;
     }
 
     public void CreateLibrary(string name)
@@ -731,13 +805,21 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     public void RenameSelectedLibrary(string newName)
     {
-        if (SelectedLibrary is null || SelectedLibrary.IsClipboard) return;
+        if (SelectedLibrary is not null)
+        {
+            RenameLibrary(SelectedLibrary, newName);
+        }
+    }
+
+    public void RenameLibrary(LibraryTabViewModel? tab, string newName)
+    {
+        if (tab is null || tab.IsClipboard) return;
         var trimmed = newName.Trim();
         if (string.IsNullOrEmpty(trimmed)) return;
         try
         {
-            _services.Database.RenameLibrary(SelectedLibrary.Id, trimmed);
-            ReloadLibrariesAndContents(SelectedLibrary.Id);
+            _services.Database.RenameLibrary(tab.Id, trimmed);
+            ReloadLibrariesAndContents(SelectedLibrary?.Id);
             ShowToast(_loc.Get("Str.Toast.Saved"), ToastSeverity.Success);
         }
         catch (Exception ex)
@@ -748,13 +830,24 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     public void ClearSelectedLibrary()
     {
-        if (SelectedLibrary is null) return;
+        if (SelectedLibrary is not null)
+        {
+            ClearLibrary(SelectedLibrary);
+        }
+    }
+
+    public void ClearLibrary(LibraryTabViewModel? tab)
+    {
+        if (tab is null) return;
         try
         {
-            _services.Database.ClearLibraryContents(SelectedLibrary.Id);
-            ClearSelection();
-            CancelSwapMode();
-            ReloadLibrariesAndContents(SelectedLibrary.Id);
+            _services.Database.ClearLibraryContents(tab.Id);
+            if (SelectedLibrary?.Id == tab.Id)
+            {
+                ClearSelection();
+                CancelSwapMode();
+            }
+            ReloadLibrariesAndContents(SelectedLibrary?.Id);
             ShowToast(_loc.Get("Str.Toast.Deleted"), ToastSeverity.Info);
         }
         catch (Exception ex)
@@ -765,14 +858,25 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     public void DeleteSelectedLibrary()
     {
-        if (SelectedLibrary is null || SelectedLibrary.IsClipboard) return;
+        if (SelectedLibrary is not null)
+        {
+            DeleteLibrary(SelectedLibrary);
+        }
+    }
+
+    public void DeleteLibrary(LibraryTabViewModel? tab)
+    {
+        if (tab is null || tab.IsClipboard) return;
         try
         {
-            var deletedId = SelectedLibrary.Id;
-            _services.Database.DeleteLibrary(deletedId);
-            ClearSelection();
-            CancelSwapMode();
-            ReloadLibrariesAndContents(null);
+            var deletingSelected = SelectedLibrary?.Id == tab.Id;
+            _services.Database.DeleteLibrary(tab.Id);
+            if (deletingSelected)
+            {
+                ClearSelection();
+                CancelSwapMode();
+            }
+            ReloadLibrariesAndContents(deletingSelected ? null : SelectedLibrary?.Id);
             ShowToast(_loc.Get("Str.Toast.Deleted"), ToastSeverity.Info);
         }
         catch (Exception ex)
@@ -1045,6 +1149,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     public void NavigateSelection(int delta, bool extendRange)
     {
+        if (IsSwapMode) return;
         var visible = ActiveVisibleList;
         if (visible.Count == 0) return;
 
@@ -1058,11 +1163,26 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             ? (delta > 0 ? 0 : visible.Count - 1)
             : Math.Clamp(currentIdx + delta, 0, visible.Count - 1);
 
-        var target = visible[nextIdx];
+        NavigateSelectionToIndex(nextIdx, extendRange);
+    }
+
+    public void NavigateSelectionToIndex(int targetIndex, bool extendRange)
+    {
+        if (IsSwapMode) return;
+        var visible = ActiveVisibleList;
+        if (visible.Count == 0) return;
+
+        var clamped = Math.Clamp(targetIndex, 0, visible.Count - 1);
+        var target = visible[clamped];
         if (extendRange)
         {
             if (!_selectionAnchorId.HasValue)
             {
+                var currentIdx = FocusedCard is not null
+                    ? IndexOfCard(visible, FocusedCard.Id)
+                    : _orderedSelectionIds.Count > 0
+                        ? IndexOfCard(visible, _orderedSelectionIds[^1])
+                        : -1;
                 _selectionAnchorId = currentIdx >= 0 ? visible[currentIdx].Id : target.Id;
             }
             HandleCardClick(target, isCtrl: false, isShift: true);
@@ -1072,6 +1192,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             HandleCardClick(target, isCtrl: false, isShift: false);
         }
     }
+
+    public void NavigateSelectionHome(bool extendRange) =>
+        NavigateSelectionToIndex(0, extendRange);
+
+    public void NavigateSelectionEnd(bool extendRange) =>
+        NavigateSelectionToIndex(ActiveVisibleList.Count - 1, extendRange);
 
     public void ToggleSelectAll()
     {
@@ -1206,21 +1332,326 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
+        TransferCardsToLibrary(ids, targetLibrary);
+    }
+
+    public long[] GetCardIdsForDrag(ContentCardViewModel draggedCard)
+    {
+        if (_orderedSelectionIds.Contains(draggedCard.Id))
+        {
+            return _orderedSelectionIds.ToArray();
+        }
+        return [draggedCard.Id];
+    }
+
+    public IReadOnlyList<ContentCardViewModel> GetTargetCardsForAction(ContentCardViewModel clickedCard)
+    {
+        if (_orderedSelectionIds.Contains(clickedCard.Id))
+        {
+            var selected = GetSelectedCards();
+            if (selected.Count > 0) return selected;
+        }
+        return [clickedCard];
+    }
+
+    public ContentCardViewModel? GetPrimaryActionCard()
+    {
+        if (FocusedCard is not null)
+        {
+            var current = ActiveVisibleList.FirstOrDefault(c => c.Id == FocusedCard.Id);
+            if (current is not null &&
+                (_orderedSelectionIds.Count == 0 || _orderedSelectionIds.Contains(current.Id)))
+            {
+                FocusedCard = current;
+                return current;
+            }
+        }
+
+        var selected = GetSelectedCards();
+        return selected.Count > 0 ? selected[0] : null;
+    }
+
+    public void BeginCardDrag(IReadOnlyList<long> draggedIds)
+    {
+        var dragSet = new HashSet<long>(draggedIds);
+        foreach (var card in ActiveVisibleList)
+        {
+            card.IsDragging = dragSet.Contains(card.Id);
+            card.IsDropInsertBefore = false;
+            card.IsDropInsertAfter = false;
+        }
+        foreach (var tab in Libraries)
+        {
+            tab.IsDragOverTarget = false;
+        }
+    }
+
+    public void SetLibraryDropHighlight(LibraryTabViewModel? targetLibrary)
+    {
+        foreach (var card in ActiveVisibleList)
+        {
+            card.IsDropInsertBefore = false;
+            card.IsDropInsertAfter = false;
+        }
+        foreach (var tab in Libraries)
+        {
+            tab.IsDragOverTarget = targetLibrary is not null && tab.Id == targetLibrary.Id;
+        }
+    }
+
+    public void SetCardDropIndicator(ContentCardViewModel? targetCard, bool insertBefore)
+    {
+        foreach (var tab in Libraries)
+        {
+            tab.IsDragOverTarget = false;
+        }
+        foreach (var card in ActiveVisibleList)
+        {
+            if (targetCard is not null && card.Id == targetCard.Id)
+            {
+                card.IsDropInsertBefore = insertBefore;
+                card.IsDropInsertAfter = !insertBefore;
+            }
+            else
+            {
+                card.IsDropInsertBefore = false;
+                card.IsDropInsertAfter = false;
+            }
+        }
+    }
+
+    public void ClearDragTargetVisualStates()
+    {
+        foreach (var tab in Libraries)
+        {
+            tab.IsDragOverTarget = false;
+        }
+        foreach (var card in ActiveVisibleList)
+        {
+            card.IsDropInsertBefore = false;
+            card.IsDropInsertAfter = false;
+        }
+    }
+
+    public void ClearAllDragVisualStates()
+    {
+        ClearDragTargetVisualStates();
+        foreach (var card in ActiveVisibleList)
+        {
+            card.IsDragging = false;
+        }
+    }
+
+    public bool CanDropCardsOnLibrary(IReadOnlyList<long> contentIds, LibraryTabViewModel? targetLibrary)
+    {
+        if (contentIds is null || contentIds.Count == 0 || targetLibrary is null) return false;
+
+        var visibleById = ActiveVisibleList.ToDictionary(c => c.Id);
+        foreach (var id in contentIds)
+        {
+            if (visibleById.TryGetValue(id, out var visibleCard))
+            {
+                if (visibleCard.LibraryId != targetLibrary.Id) return true;
+                continue;
+            }
+
+            var rec = _services.Database.GetContent(id);
+            if (rec is not null && rec.LibraryId != targetLibrary.Id)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public int TransferCardsToLibrary(IReadOnlyList<long> contentIds, LibraryTabViewModel? targetLibrary)
+    {
+        if (contentIds is null || contentIds.Count == 0 || targetLibrary is null)
+        {
+            ClearAllDragVisualStates();
+            return 0;
+        }
+
+        var targetLimit = PressInsertConstants.MaxLibraryContentItems;
+        var distinctIds = new List<long>(contentIds.Count);
+        var rejectedForCapacity = false;
+        var actualMoved = 0;
+
         try
         {
-            foreach (var id in ids)
+            using var pauseMonitor = _services.ClipboardMonitor.PauseMonitoring();
+            lock (ClipboardWriteGate)
             {
-                _services.Database.TransferContentToLibrary(id, targetLibrary.Id);
+                var seen = new HashSet<long>();
+                foreach (var id in contentIds)
+                {
+                    if (!seen.Add(id)) continue;
+                    var existing = _services.Database.GetContent(id);
+                    if (existing is not null && existing.LibraryId != targetLibrary.Id)
+                    {
+                        distinctIds.Add(id);
+                    }
+                }
+
+                if (distinctIds.Count > 0)
+                {
+                    var currentTargetCount = _services.Database.GetContents(targetLibrary.Id).Count;
+                    if (currentTargetCount + distinctIds.Count > targetLimit)
+                    {
+                        rejectedForCapacity = true;
+                    }
+                    else
+                    {
+                        // Transfer in reverse so the first selected item lands at the top of the target partition,
+                        // preserving exact multi-selection visual order.
+                        for (var i = distinctIds.Count - 1; i >= 0; i--)
+                        {
+                            _services.Database.TransferContentToLibrary(distinctIds[i], targetLibrary.Id);
+                        }
+
+                        var presentInTarget = _services.Database.GetContents(targetLibrary.Id)
+                            .Select(c => c.Id)
+                            .ToHashSet();
+                        actualMoved = distinctIds.Count(id => presentInTarget.Contains(id));
+                    }
+                }
             }
+
+            if (distinctIds.Count == 0)
+            {
+                CancelSwapMode();
+                ClearAllDragVisualStates();
+                return 0;
+            }
+
+            if (rejectedForCapacity)
+            {
+                CancelSwapMode();
+                ClearAllDragVisualStates();
+                _sound.PlayCancel();
+                ShowToast(_loc.Format("Str.Toast.TargetLibraryFull", targetLibrary.DisplayName, targetLimit), ToastSeverity.Error);
+                return 0;
+            }
+
             CancelSwapMode();
+            ClearAllDragVisualStates();
             ClearSelection();
             ReloadLibrariesAndContents(SelectedLibrary?.Id);
-            ShowToast(_loc.Format("Str.Swap.Transferred", ids.Count, targetLibrary.DisplayName), ToastSeverity.Success);
+            if (actualMoved > 0)
+            {
+                _sound.PlaySuccess();
+                ShowToast(_loc.Format("Str.Toast.CardsMovedToLibrary", actualMoved, targetLibrary.DisplayName), ToastSeverity.Success);
+            }
+            else
+            {
+                _sound.PlayCancel();
+                ShowToast(_loc.Format("Str.Toast.TargetLibraryFull", targetLibrary.DisplayName, targetLimit), ToastSeverity.Error);
+            }
+            return actualMoved;
         }
         catch (Exception ex)
         {
+            ClearAllDragVisualStates();
             ShowToast(ex.Message, ToastSeverity.Error);
+            return 0;
         }
+    }
+
+    public bool CanDropCardsOnCard(IReadOnlyList<long> draggedIds, ContentCardViewModel? targetCard)
+    {
+        if (SelectedLibrary is null || targetCard is null || draggedIds is null || draggedIds.Count == 0)
+        {
+            return false;
+        }
+
+        if (IsSearchOrFilterActive || SortMode != SortMode.Manual)
+        {
+            return false;
+        }
+
+        var draggedSet = new HashSet<long>(draggedIds);
+        if (draggedSet.Contains(targetCard.Id))
+        {
+            return false;
+        }
+
+        var visibleById = ActiveVisibleList.ToDictionary(c => c.Id);
+        foreach (var id in draggedSet)
+        {
+            if (visibleById.TryGetValue(id, out var card))
+            {
+                if (card.LibraryId != targetCard.LibraryId || card.IsStarred != targetCard.IsStarred)
+                {
+                    return false;
+                }
+                continue;
+            }
+
+            var rec = _services.Database.GetContent(id);
+            if (rec is null || rec.LibraryId != targetCard.LibraryId || rec.IsStarred != targetCard.IsStarred)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    public bool ReorderCardsByDrop(IReadOnlyList<long> draggedIds, ContentCardViewModel? targetCard, bool insertBefore)
+    {
+        if (!CanDropCardsOnCard(draggedIds, targetCard))
+        {
+            ClearAllDragVisualStates();
+            return false;
+        }
+
+        var target = targetCard!;
+        var draggedSet = new HashSet<long>(draggedIds);
+        var visualPartition = ContentList
+            .Where(c => c.LibraryId == SelectedLibrary!.Id && c.IsStarred == target.IsStarred)
+            .Select(c => c.Record)
+            .ToList();
+
+        var byId = visualPartition.ToDictionary(c => c.Id);
+        var movingItems = new List<ContentRecord>(draggedIds.Count);
+        var seen = new HashSet<long>();
+        foreach (var id in draggedIds)
+        {
+            if (seen.Add(id) && byId.TryGetValue(id, out var rec))
+            {
+                movingItems.Add(rec);
+            }
+        }
+
+        if (movingItems.Count == 0)
+        {
+            ClearAllDragVisualStates();
+            return false;
+        }
+
+        var remaining = visualPartition.Where(c => !draggedSet.Contains(c.Id)).ToList();
+        var targetVisualIdx = remaining.FindIndex(c => c.Id == target.Id);
+        if (targetVisualIdx < 0)
+        {
+            ClearAllDragVisualStates();
+            return false;
+        }
+
+        var insertVisualIdx = insertBefore ? targetVisualIdx : targetVisualIdx + 1;
+        remaining.InsertRange(insertVisualIdx, movingItems);
+
+        // SortMode.Manual always orders by ascending Position regardless of SortDirection.
+        var updates = remaining
+            .Select((item, idx) => new ContentPositionUpdate(item.Id, idx + 1))
+            .ToList();
+
+        _services.Database.UpdateContentPositions(SelectedLibrary!.Id, updates);
+        CancelSwapMode();
+        ClearAllDragVisualStates();
+        RefreshActiveList();
+        _sound.PlaySuccess();
+        ShowToast(_loc.Format("Str.Swap.Moved", movingItems.Count), ToastSeverity.Success);
+        return true;
     }
 
     public void ToggleStarSelected()
@@ -1242,13 +1673,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         RefreshActiveList();
     }
 
-    public void DuplicateSelected()
+    public void DuplicateSelected() => DuplicateCards(GetSelectedCards());
+
+    public void DuplicateCards(IReadOnlyList<ContentCardViewModel> cards)
     {
-        var selected = GetSelectedCards();
-        if (selected.Count == 0) return;
+        if (cards is null || cards.Count == 0) return;
 
         var count = 0;
-        foreach (var card in selected)
+        foreach (var card in cards)
         {
             var r = card.Record;
             _services.Database.CreateContent(new CreateContentRequest(
@@ -1270,6 +1702,217 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         ShowToast(_loc.Format("Str.Toast.Duplicated", count), ToastSeverity.Success);
     }
 
+    public void ToggleTagFilter(string? tag)
+    {
+        if (string.IsNullOrWhiteSpace(tag)) return;
+        var trimmed = tag.Trim();
+        if (_activeTagFilter is not null &&
+            string.Equals(_activeTagFilter, trimmed, StringComparison.OrdinalIgnoreCase))
+        {
+            SetActiveTagFilter(null);
+            return;
+        }
+
+        var existing = AvailableTagOptions.FirstOrDefault(o =>
+            !o.IsAll && string.Equals(o.TagValue, trimmed, StringComparison.OrdinalIgnoreCase));
+        SetActiveTagFilter(existing?.TagValue ?? trimmed);
+    }
+
+    public int PasteClipboardToCurrentLibrary()
+    {
+        if (SelectedLibrary is null) return 0;
+
+        if (SelectedLibrary.IsClipboard)
+        {
+            ShowToast(_loc.Get("Str.Toast.PasteIgnoredClipboardLibrary"), ToastSeverity.Info);
+            return 0;
+        }
+
+        try
+        {
+            var currentText = _services.ClipboardEngine.GetText();
+            if (currentText is not null &&
+                currentText.StartsWith(PressInsertConstants.ClipboardTestSentinel, StringComparison.Ordinal))
+            {
+                return 0;
+            }
+
+            // 1. Multi-file CF_HDROP support (creates 1 File card per valid existing file)
+            var droppedFiles = ReadClipboardFilesForPaste();
+            if (droppedFiles.Count > 0)
+            {
+                var createdFileIds = new List<long>();
+                foreach (var rawPath in droppedFiles)
+                {
+                    if (string.IsNullOrWhiteSpace(rawPath)) continue;
+                    var path = rawPath.Trim();
+                    if (!File.Exists(path)) continue;
+
+                    var created = _services.Database.CreateContent(new CreateContentRequest(
+                        LibraryId: SelectedLibrary.Id,
+                        ContentType: ContentType.File,
+                        FilePath: path));
+                    _thumbnailLoader.Invalidate(created.FilePath);
+                    createdFileIds.Add(created.Id);
+                }
+
+                if (createdFileIds.Count > 0)
+                {
+                    FinalizePastedCards(createdFileIds, SelectedLibrary.Id, SelectedLibrary.DisplayName, isMultiFile: true);
+                    return createdFileIds.Count;
+                }
+            }
+
+            // 2. Single structured clipboard item (Text / URL / ImageBytes / FilePath)
+            var item = _services.ClipboardEngine.ReadCurrentItem();
+            if (item is null)
+            {
+                ShowToast(_loc.Get("Str.Toast.PasteEmptyClipboard"), ToastSeverity.Info);
+                return 0;
+            }
+
+            if (item.TextValue is not null &&
+                item.TextValue.StartsWith(PressInsertConstants.ClipboardTestSentinel, StringComparison.Ordinal))
+            {
+                return 0;
+            }
+
+            ContentRecord? pastedRecord = null;
+            switch (item.Kind)
+            {
+                case ClipboardCapturedKind.Text:
+                {
+                    if (string.IsNullOrWhiteSpace(item.TextValue))
+                    {
+                        ShowToast(_loc.Get("Str.Toast.PasteEmptyClipboard"), ToastSeverity.Info);
+                        return 0;
+                    }
+                    var text = item.TextValue.Length > PressInsertConstants.MaxTextLength
+                        ? item.TextValue[..PressInsertConstants.MaxTextLength]
+                        : item.TextValue;
+                    pastedRecord = _services.Database.CreateContent(new CreateContentRequest(
+                        LibraryId: SelectedLibrary.Id,
+                        ContentType: ContentType.Text,
+                        TextValue: text));
+                    break;
+                }
+
+                case ClipboardCapturedKind.Url:
+                {
+                    var url = (item.UrlValue ?? item.TextValue ?? string.Empty).Trim();
+                    if (string.IsNullOrWhiteSpace(url))
+                    {
+                        ShowToast(_loc.Get("Str.Toast.PasteEmptyClipboard"), ToastSeverity.Info);
+                        return 0;
+                    }
+                    pastedRecord = _services.Database.CreateContent(new CreateContentRequest(
+                        LibraryId: SelectedLibrary.Id,
+                        ContentType: ContentType.Url,
+                        UrlValue: url));
+                    break;
+                }
+
+                case ClipboardCapturedKind.FilePath:
+                {
+                    var path = item.FilePath?.Trim();
+                    if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+                    {
+                        ShowToast(_loc.Get("Str.Toast.PasteEmptyClipboard"), ToastSeverity.Info);
+                        return 0;
+                    }
+                    pastedRecord = _services.Database.CreateContent(new CreateContentRequest(
+                        LibraryId: SelectedLibrary.Id,
+                        ContentType: ContentType.File,
+                        FilePath: path));
+                    _thumbnailLoader.Invalidate(pastedRecord.FilePath);
+                    break;
+                }
+
+                case ClipboardCapturedKind.ImageBytes:
+                {
+                    if (item.BinaryData is null || item.BinaryData.Length == 0)
+                    {
+                        ShowToast(_loc.Get("Str.Toast.PasteEmptyClipboard"), ToastSeverity.Info);
+                        return 0;
+                    }
+                    var ext = string.IsNullOrWhiteSpace(item.Extension)
+                        ? "png"
+                        : item.Extension.Trim().TrimStart('.').ToLowerInvariant();
+                    var mediaDir = Path.Combine(
+                        _services.Database.AppDataDirectory,
+                        PressInsertConstants.ClipboardMediaFilesDirName);
+                    Directory.CreateDirectory(mediaDir);
+                    var savedPath = Path.Combine(mediaDir, $"{Guid.NewGuid():N}.{ext}");
+                    File.WriteAllBytes(savedPath, item.BinaryData);
+
+                    pastedRecord = _services.Database.CreateContent(new CreateContentRequest(
+                        LibraryId: SelectedLibrary.Id,
+                        ContentType: ContentType.File,
+                        FilePath: savedPath));
+                    _thumbnailLoader.Invalidate(pastedRecord.FilePath);
+                    break;
+                }
+            }
+
+            if (pastedRecord is null) return 0;
+
+            FinalizePastedCards([pastedRecord.Id], SelectedLibrary.Id, SelectedLibrary.DisplayName, isMultiFile: false);
+            return 1;
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn("Clipboard", $"Ctrl+V paste-to-create failed ({ex.GetType().Name}).");
+            ShowToast(ex.Message, ToastSeverity.Error);
+            return 0;
+        }
+    }
+
+    private IReadOnlyList<string> ReadClipboardFilesForPaste()
+    {
+        if (ClipboardFileListProvider is not null)
+        {
+            return ClipboardFileListProvider() ?? [];
+        }
+
+        if (_services.ClipboardEngine is ClipboardEngine concreteClipboard && concreteClipboard.IsFileListReady())
+        {
+            return concreteClipboard.GetFileList();
+        }
+
+        return [];
+    }
+
+    private void FinalizePastedCards(IReadOnlyList<long> createdIds, long libraryId, string libraryDisplayName, bool isMultiFile)
+    {
+        ReloadLibrariesAndContents(libraryId);
+
+        _orderedSelectionIds.Clear();
+        foreach (var id in createdIds)
+        {
+            if (ActiveVisibleList.Any(c => c.Id == id))
+            {
+                _orderedSelectionIds.Add(id);
+            }
+        }
+        if (_orderedSelectionIds.Count > 0)
+        {
+            _selectionAnchorId = _orderedSelectionIds[0];
+            FocusedCard = ActiveVisibleList.FirstOrDefault(c => c.Id == _orderedSelectionIds[0]);
+        }
+        else
+        {
+            _selectionAnchorId = null;
+            FocusedCard = null;
+        }
+        SyncSelectionBadges();
+
+        _sound.PlaySuccess();
+        var toastMsg = isMultiFile && createdIds.Count > 1
+            ? _loc.Format("Str.Toast.PastedFilesToLibrary", createdIds.Count, libraryDisplayName)
+            : _loc.Format("Str.Toast.PastedToLibrary", libraryDisplayName);
+        ShowToast(toastMsg, ToastSeverity.Success);
+    }
+
     public void CopyCardToClipboard(ContentCardViewModel card)
     {
         using var pause = _services.ClipboardMonitor.PauseMonitoring();
@@ -1289,7 +1932,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         else
         {
             _sound.PlayCancel();
-            ShowToast("Failed to copy to clipboard.", ToastSeverity.Error);
+            ShowToast(_loc.Get("Str.Toast.CopyFailed"), ToastSeverity.Error);
         }
     }
 
@@ -1323,7 +1966,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         else
         {
             _sound.PlayCancel();
-            ShowToast("Failed to copy to clipboard.", ToastSeverity.Error);
+            ShowToast(_loc.Get("Str.Toast.CopyFailed"), ToastSeverity.Error);
         }
     }
 
@@ -1339,7 +1982,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         else
         {
             _sound.PlayCancel();
-            ShowToast("Failed to copy trigger to clipboard.", ToastSeverity.Error);
+            ShowToast(_loc.Get("Str.Toast.CopyFailed"), ToastSeverity.Error);
         }
     }
 
@@ -1400,8 +2043,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             _selectionAnchorId = _orderedSelectionIds[0];
             FocusedCard = ActiveVisibleList.FirstOrDefault(c => c.Id == _orderedSelectionIds[0]);
-            SyncSelectionBadges();
         }
+        else
+        {
+            _selectionAnchorId = null;
+            FocusedCard = null;
+        }
+        SyncSelectionBadges();
 
         _sound.PlaySuccess();
         ShowToast(_loc.Format("Str.Toast.FilesDropped", addedIds.Count, targetLibName), ToastSeverity.Success);
@@ -1641,8 +2289,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             if (FilterUrl) types.Add(ContentType.Url);
             if (FilterFile) types.Add(ContentType.File);
 
-            var tags = !string.IsNullOrWhiteSpace(SelectedTagFilter) && SelectedTagFilter != AllTagsOptionLabel
-                ? new[] { SelectedTagFilter }
+            var tags = _activeTagFilter is not null
+                ? new[] { _activeTagFilter }
                 : null;
 
             records = _services.Database.SearchContents(
@@ -1687,6 +2335,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         var markedFirstStarred = false;
         var markedFirstUnstarred = false;
 
+        var activeTagFilter = _activeTagFilter;
+        string FormatTagTooltip(string tag) => _loc.Format("Str.Card.TagFilterTooltipWithName", tag);
+
         foreach (var rec in ordered)
         {
             var payload = rec.ContentType == ContentType.Url ? rec.UrlValue : rec.ContentType == ContentType.Text ? rec.TextValue : null;
@@ -1695,7 +2346,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 : _services.TemplateEngine.ExtractVariables(payload);
 
             libLookup.TryGetValue(rec.LibraryId, out var libName);
-            var vm = new ContentCardViewModel(rec, libName, vars, _thumbnailLoader);
+            var vm = new ContentCardViewModel(rec, libName, vars, _thumbnailLoader, activeTagFilter, FormatTagTooltip);
             vm.DirectTriggerTooltip = vm.HasRapidAlias
                 ? _loc.Format("Str.Card.EditAliasTooltip", vm.DirectTriggerSyntax)
                 : _loc.Get("Str.Card.AddAliasTooltip");
@@ -1717,9 +2368,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             targetCollection.Add(vm);
         }
 
-        // Keep selection valid against current visible items
+        // Keep selection & FocusedCard valid against current visible items (never retain stale pre-refresh VM)
         var visibleIds = new HashSet<long>(targetCollection.Select(c => c.Id));
         _orderedSelectionIds.RemoveAll(id => !visibleIds.Contains(id));
+        if (FocusedCard is not null)
+        {
+            FocusedCard = targetCollection.FirstOrDefault(c => c.Id == FocusedCard.Id);
+        }
         SyncSelectionBadges();
         UpdateSwapVisuals();
 
@@ -1730,7 +2385,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private void RebuildAvailableTags(IReadOnlyList<ContentRecord> allContents)
     {
-        var previous = SelectedTagFilter;
+        var previous = _activeTagFilter;
         var allLabel = AllTagsOptionLabel;
         var uniqueTags = allContents
             .SelectMany(c => c.Tags)
@@ -1741,15 +2396,21 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         AvailableTags.Clear();
         AvailableTags.Add(allLabel);
+        AvailableTagOptions.Clear();
+        AvailableTagOptions.Add(new TagFilterOption(null, allLabel));
         foreach (var tag in uniqueTags)
         {
             AvailableTags.Add(tag);
+            AvailableTagOptions.Add(new TagFilterOption(tag, tag));
         }
 
-        _selectedTagFilter = !string.IsNullOrEmpty(previous) && AvailableTags.Contains(previous)
-            ? previous
-            : allLabel;
+        _activeTagFilter = previous is not null
+            ? uniqueTags.FirstOrDefault(t => string.Equals(t, previous, StringComparison.OrdinalIgnoreCase))
+            : null;
+        OnPropertyChanged(nameof(ActiveTagFilter));
+        OnPropertyChanged(nameof(IsTagFilterActive));
         OnPropertyChanged(nameof(SelectedTagFilter));
+        OnPropertyChanged(nameof(SelectedTagFilterOption));
     }
 
     private void SyncSelectionBadges()
@@ -1949,7 +2610,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _filterText = false;
         _filterUrl = false;
         _filterFile = false;
-        _selectedTagFilter = AllTagsOptionLabel;
+        _activeTagFilter = null;
 
         OnPropertyChanged(nameof(SearchQuery));
         OnPropertyChanged(nameof(SearchScope));
@@ -1957,7 +2618,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(FilterText));
         OnPropertyChanged(nameof(FilterUrl));
         OnPropertyChanged(nameof(FilterFile));
+        OnPropertyChanged(nameof(ActiveTagFilter));
+        OnPropertyChanged(nameof(IsTagFilterActive));
         OnPropertyChanged(nameof(SelectedTagFilter));
+        OnPropertyChanged(nameof(SelectedTagFilterOption));
         OnSearchStateChanged();
     }
 
@@ -1993,19 +2657,23 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
         if (AvailableTags.Count > 0)
         {
-            var wasAll = SelectedTagFilter == AvailableTags[0];
             AvailableTags[0] = AllTagsOptionLabel;
-            if (wasAll)
-            {
-                _selectedTagFilter = AllTagsOptionLabel;
-                OnPropertyChanged(nameof(SelectedTagFilter));
-            }
         }
+        if (AvailableTagOptions.Count > 0 && AvailableTagOptions[0].IsAll)
+        {
+            AvailableTagOptions[0] = new TagFilterOption(null, AllTagsOptionLabel);
+        }
+        OnPropertyChanged(nameof(SelectedTagFilter));
+        OnPropertyChanged(nameof(SelectedTagFilterOption));
         foreach (var card in ActiveVisibleList)
         {
             card.DirectTriggerTooltip = card.HasRapidAlias
                 ? _loc.Format("Str.Card.EditAliasTooltip", card.DirectTriggerSyntax)
                 : _loc.Get("Str.Card.AddAliasTooltip");
+            foreach (var chip in card.TagChips)
+            {
+                chip.TooltipText = _loc.Format("Str.Card.TagFilterTooltipWithName", chip.Name);
+            }
         }
         OnPropertyChanged(nameof(ClipboardMonitorStatusText));
         OnPropertyChanged(nameof(ActiveItemCountText));

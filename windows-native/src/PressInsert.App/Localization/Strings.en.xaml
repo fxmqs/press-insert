@@ -45,6 +45,8 @@
     <sys:String x:Key="Str.Library.Rename">Rename Library</sys:String>
     <sys:String x:Key="Str.Library.Clear">Clear Library</sys:String>
     <sys:String x:Key="Str.Library.Delete">Delete Library</sys:String>
+    <sys:String x:Key="Str.Library.MoveEarlier">Move Earlier</sys:String>
+    <sys:String x:Key="Str.Library.MoveLater">Move Later</sys:String>
     <sys:String x:Key="Str.Library.NameLabel">Library Name</sys:String>
     <sys:String x:Key="Str.Library.NamePlaceholder">Enter library name...</sys:String>
     <sys:String x:Key="Str.Library.ConfirmDeleteTitle">Delete Library</sys:String>
@@ -79,6 +81,8 @@
     <sys:String x:Key="Str.Content.Star">Star</sys:String>
     <sys:String x:Key="Str.Content.Unstar">Unstar</sys:String>
     <sys:String x:Key="Str.Content.SwapPosition">Swap Position</sys:String>
+    <sys:String x:Key="Str.Content.MoveToLibrary">Move to Library</sys:String>
+    <sys:String x:Key="Str.Content.NoOtherLibraries">(No other libraries)</sys:String>
     <sys:String x:Key="Str.Content.Duplicate">Duplicate</sys:String>
     <sys:String x:Key="Str.Content.MissingFile">Missing File</sys:String>
     <sys:String x:Key="Str.Content.NewTooltip">Create Content (Ctrl+N)</sys:String>
@@ -263,4 +267,13 @@
     <sys:String x:Key="Str.Theme.ShortLight">Light</sys:String>
     <sys:String x:Key="Str.Theme.ShortDark">Dark</sys:String>
     <sys:String x:Key="Str.Theme.ShortSystem">Auto</sys:String>
+    <sys:String x:Key="Str.Card.TagFilterTooltip">Click to filter by this tag (click again to clear)</sys:String>
+    <sys:String x:Key="Str.Card.TagFilterTooltipWithName">{0} · Click to filter by this tag (click again to clear)</sys:String>
+    <sys:String x:Key="Str.Toast.CardsMovedToLibrary">Moved {0} item(s) to "{1}"</sys:String>
+    <sys:String x:Key="Str.Toast.TargetLibraryFull">Target library "{0}" would exceed its {1}-item limit; transfer cancelled.</sys:String>
+    <sys:String x:Key="Str.Toast.CopyFailed">Failed to copy to clipboard.</sys:String>
+    <sys:String x:Key="Str.Toast.PasteIgnoredClipboardLibrary">Clipboard History captures clipboard automatically</sys:String>
+    <sys:String x:Key="Str.Toast.PasteEmptyClipboard">Clipboard is empty or unsupported</sys:String>
+    <sys:String x:Key="Str.Toast.PastedToLibrary">Pasted from clipboard to "{0}"</sys:String>
+    <sys:String x:Key="Str.Toast.PastedFilesToLibrary">Pasted {0} file(s) from clipboard to "{1}"</sys:String>
 </ResourceDictionary>

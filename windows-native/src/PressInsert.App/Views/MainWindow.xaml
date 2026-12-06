@@ -23,10 +23,12 @@
         InputMethod.PreferredImeState="Off"
         PreviewGotKeyboardFocus="OnWindowPreviewGotKeyboardFocus"
         Activated="OnWindowActivated"
+        Deactivated="OnWindowDeactivated"
         PreviewKeyDown="OnWindowPreviewKeyDown"
         PreviewTextInput="OnWindowPreviewTextInput"
         PreviewDragEnter="OnWindowPreviewDragEnter"
         PreviewDragOver="OnWindowPreviewDragOver"
+        DragOver="OnWindowDragOver"
         PreviewDragLeave="OnWindowPreviewDragLeave"
         PreviewDrop="OnWindowPreviewDrop"
         Closing="OnWindowClosing"
@@ -39,17 +41,48 @@
         <infra:NullOrEmptyToVisibilityConverter x:Key="HasValueToVis" />
 
         <!-- Shared Card Context Menu -->
-        <ContextMenu x:Key="CardContextMenu" x:Shared="False">
+        <ContextMenu x:Key="CardContextMenu" x:Shared="False" Opened="OnCardContextMenuOpened">
             <MenuItem Header="{DynamicResource Str.Insert}" Click="OnCardMenuInsertClick" />
             <MenuItem Header="{DynamicResource Str.Content.Star}" Click="OnCardMenuStarClick" />
             <MenuItem Header="{DynamicResource Str.Content.SwapPosition}" Click="OnCardMenuSwapClick" />
+            <MenuItem Header="{DynamicResource Str.Content.MoveToLibrary}"
+                      Tag="MoveToLibraryMenu"
+                      automation:AutomationProperties.AutomationId="CardMenuMoveToLibrary" />
             <Separator />
             <MenuItem Header="{DynamicResource Str.Edit}" Click="OnCardMenuEditClick" />
+            <MenuItem Header="{DynamicResource Str.Content.Duplicate}"
+                      Click="OnCardMenuDuplicateClick"
+                      automation:AutomationProperties.AutomationId="CardMenuDuplicate" />
             <MenuItem Header="{DynamicResource Str.Copy}" Click="OnCardMenuCopyClick" />
             <MenuItem Header="{DynamicResource Str.Card.CopyTriggerMenu}" Click="OnCardMenuCopyTriggerClick" />
             <MenuItem Header="{DynamicResource Str.Preview}" Click="OnCardMenuPreviewClick" />
             <Separator />
             <MenuItem Header="{DynamicResource Str.Delete}" Click="OnCardMenuDeleteClick" />
+        </ContextMenu>
+
+        <!-- Shared Library Tab Context Menu -->
+        <ContextMenu x:Key="LibraryTabContextMenu" x:Shared="False" Opened="OnLibraryTabContextMenuOpened">
+            <MenuItem Header="{DynamicResource Str.Rename}"
+                      Tag="LibRename"
+                      Click="OnLibraryTabMenuRenameClick"
+                      automation:AutomationProperties.AutomationId="LibMenuRename" />
+            <MenuItem Header="{DynamicResource Str.Clear}"
+                      Tag="LibClear"
+                      Click="OnLibraryTabMenuClearClick"
+                      automation:AutomationProperties.AutomationId="LibMenuClear" />
+            <MenuItem Header="{DynamicResource Str.Delete}"
+                      Tag="LibDelete"
+                      Click="OnLibraryTabMenuDeleteClick"
+                      automation:AutomationProperties.AutomationId="LibMenuDelete" />
+            <Separator />
+            <MenuItem Header="{DynamicResource Str.Library.MoveEarlier}"
+                      Tag="LibMoveEarlier"
+                      Click="OnLibraryTabMenuMoveEarlierClick"
+                      automation:AutomationProperties.AutomationId="LibMenuMoveEarlier" />
+            <MenuItem Header="{DynamicResource Str.Library.MoveLater}"
+                      Tag="LibMoveLater"
+                      Click="OnLibraryTabMenuMoveLaterClick"
+                      automation:AutomationProperties.AutomationId="LibMenuMoveLater" />
         </ContextMenu>
 
         <!-- ===================================================================
@@ -92,18 +125,26 @@
                     <Border Grid.Column="1" Height="1" Background="{DynamicResource BorderSubtleBrush}" VerticalAlignment="Center" />
                 </Grid>
 
-                <!-- Physical Mechanical Cartridge Card (Tactile 2.5px Bottom Lip + Left Signal Rail) -->
-                <Border x:Name="CardRoot"
-                        Background="{DynamicResource CardBackgroundBrush}"
-                        BorderBrush="{DynamicResource CardLipBrush}"
-                        BorderThickness="1,1,1,2.5"
-                        CornerRadius="10"
-                        Padding="0"
-                        Cursor="Hand"
-                        ContextMenu="{StaticResource CardContextMenu}"
-                        MouseLeftButtonDown="OnCardMouseLeftButtonDown"
-                        MouseDown="OnCardMouseDown"
-                        MouseRightButtonDown="OnCardMouseRightButtonDown">
+                <!-- Physical Mechanical Cartridge Card (Tactile 2.5px Bottom Lip + Left Signal Rail + Zero-Shift Drop Indicators) -->
+                <Grid>
+                    <Border x:Name="CardRoot"
+                            AllowDrop="True"
+                            Background="{DynamicResource CardBackgroundBrush}"
+                            BorderBrush="{DynamicResource CardLipBrush}"
+                            BorderThickness="1,1,1,2.5"
+                            CornerRadius="10"
+                            Padding="0"
+                            Cursor="Hand"
+                            ContextMenu="{StaticResource CardContextMenu}"
+                            MouseLeftButtonDown="OnCardMouseLeftButtonDown"
+                            MouseLeftButtonUp="OnCardMouseLeftButtonUp"
+                            MouseMove="OnCardMouseMove"
+                            MouseDown="OnCardMouseDown"
+                            MouseRightButtonDown="OnCardMouseRightButtonDown"
+                            DragEnter="OnCardDragOver"
+                            DragOver="OnCardDragOver"
+                            DragLeave="OnCardDragLeave"
+                            Drop="OnCardDrop">
                     <Border.ToolTip>
                         <ToolTip Content="{Binding FullTooltipText}"
                                  MaxWidth="420"
@@ -409,21 +450,20 @@
                                                        MaxWidth="320" />
                                         </Border>
 
-                                        <ItemsControl ItemsSource="{Binding Tags}"
+                                        <ItemsControl ItemsSource="{Binding TagChips}"
                                                       Visibility="{Binding HasTags, Converter={StaticResource BoolToVis}}">
                                             <ItemsControl.ItemsPanel>
                                                 <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
                                             </ItemsControl.ItemsPanel>
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate>
-                                                    <Border Background="{DynamicResource SurfaceBrush}"
-                                                            BorderBrush="{DynamicResource BorderSubtleBrush}"
-                                                            BorderThickness="1"
-                                                            CornerRadius="4"
-                                                            Padding="6,1"
-                                                            Margin="0,0,5,2">
-                                                        <TextBlock Text="{Binding}" FontSize="10" Foreground="{DynamicResource ForegroundVariantBrush}" />
-                                                    </Border>
+                                                    <infra:LiteralTextButton Content="{Binding Name}"
+                                                                             Style="{StaticResource CardTagChipButtonStyle}"
+                                                                             Command="{Binding DataContext.ToggleTagFilterCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                             CommandParameter="{Binding Name}"
+                                                                             ToolTip="{Binding TooltipText}"
+                                                                             Margin="0,0,5,2"
+                                                                             automation:AutomationProperties.Name="{Binding Name}" />
                                                 </DataTemplate>
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>
@@ -432,7 +472,26 @@
                             </Grid>
                         </StackPanel>
                     </Grid>
-                </Border>
+                    </Border>
+
+                    <!-- Zero-Height-Shift Overlaid Drop Insertion Bars (WCAG >= 3:1 Across All 6 States) -->
+                    <Border x:Name="DropInsertBeforeBar"
+                            Height="3"
+                            CornerRadius="1.5"
+                            Margin="8,0,8,0"
+                            VerticalAlignment="Top"
+                            Background="{DynamicResource AccentTextBrush}"
+                            Opacity="0"
+                            IsHitTestVisible="False" />
+                    <Border x:Name="DropInsertAfterBar"
+                            Height="3"
+                            CornerRadius="1.5"
+                            Margin="8,0,8,0"
+                            VerticalAlignment="Bottom"
+                            Background="{DynamicResource AccentTextBrush}"
+                            Opacity="0"
+                            IsHitTestVisible="False" />
+                </Grid>
             </StackPanel>
             <DataTemplate.Triggers>
                 <DataTrigger Binding="{Binding IsUrl}" Value="True">
@@ -473,6 +532,15 @@
                 <DataTrigger Binding="{Binding IsSwapSource}" Value="True">
                     <Setter TargetName="CardRoot" Property="Opacity" Value="0.58" />
                 </DataTrigger>
+                <DataTrigger Binding="{Binding IsDragging}" Value="True">
+                    <Setter TargetName="CardRoot" Property="Opacity" Value="0.52" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsDropInsertBefore}" Value="True">
+                    <Setter TargetName="DropInsertBeforeBar" Property="Opacity" Value="1" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsDropInsertAfter}" Value="True">
+                    <Setter TargetName="DropInsertAfterBar" Property="Opacity" Value="1" />
+                </DataTrigger>
             </DataTemplate.Triggers>
         </DataTemplate>
 
@@ -502,17 +570,25 @@
                     <Border Grid.Column="1" Height="1" Background="{DynamicResource BorderSubtleBrush}" VerticalAlignment="Center" />
                 </Grid>
 
-                <Border x:Name="CardRoot"
-                        Background="{DynamicResource CardBackgroundBrush}"
-                        BorderBrush="{DynamicResource BorderSubtleBrush}"
-                        BorderThickness="1"
-                        CornerRadius="6"
-                        Padding="0"
-                        Cursor="Hand"
-                        ContextMenu="{StaticResource CardContextMenu}"
-                        MouseLeftButtonDown="OnCardMouseLeftButtonDown"
-                        MouseDown="OnCardMouseDown"
-                        MouseRightButtonDown="OnCardMouseRightButtonDown">
+                <Grid>
+                    <Border x:Name="CardRoot"
+                            AllowDrop="True"
+                            Background="{DynamicResource CardBackgroundBrush}"
+                            BorderBrush="{DynamicResource BorderSubtleBrush}"
+                            BorderThickness="1"
+                            CornerRadius="6"
+                            Padding="0"
+                            Cursor="Hand"
+                            ContextMenu="{StaticResource CardContextMenu}"
+                            MouseLeftButtonDown="OnCardMouseLeftButtonDown"
+                            MouseLeftButtonUp="OnCardMouseLeftButtonUp"
+                            MouseMove="OnCardMouseMove"
+                            MouseDown="OnCardMouseDown"
+                            MouseRightButtonDown="OnCardMouseRightButtonDown"
+                            DragEnter="OnCardDragOver"
+                            DragOver="OnCardDragOver"
+                            DragLeave="OnCardDragLeave"
+                            Drop="OnCardDrop">
                     <Grid>
                         <Border x:Name="SelectionRail" Width="3" HorizontalAlignment="Left" VerticalAlignment="Stretch" Margin="0,5,0,5" CornerRadius="0,2,2,0" Background="{DynamicResource AccentSecondaryBrush}" Visibility="Collapsed" />
                         <Grid Margin="11,7,10,7">
@@ -616,23 +692,47 @@
                                     </WrapPanel>
                                 </Grid>
 
-                                <DockPanel>
-                                    <ItemsControl DockPanel.Dock="Right" ItemsSource="{Binding Tags}" Visibility="{Binding HasTags, Converter={StaticResource BoolToVis}}" VerticalAlignment="Center" Margin="8,0,0,0">
-                                        <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                <StackPanel>
+                                    <TextBlock x:Name="PreviewText" Text="{Binding PrimaryPreviewText}" FontSize="12.5" Foreground="{DynamicResource ForegroundBrush}" TextTrimming="CharacterEllipsis" />
+                                    <ItemsControl ItemsSource="{Binding TagChips}" Visibility="{Binding HasTags, Converter={StaticResource BoolToVis}}" Margin="0,4,0,0">
+                                        <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
-                                                <Border Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="5,1" Margin="4,0,0,0">
-                                                    <TextBlock Text="{Binding}" FontSize="9.5" Foreground="{DynamicResource ForegroundVariantBrush}" />
-                                                </Border>
+                                                <infra:LiteralTextButton Content="{Binding Name}"
+                                                                         Style="{StaticResource CardTagChipButtonStyle}"
+                                                                         FontSize="9.5"
+                                                                         Padding="5,1"
+                                                                         Margin="0,0,4,2"
+                                                                         Command="{Binding DataContext.ToggleTagFilterCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                         CommandParameter="{Binding Name}"
+                                                                         ToolTip="{Binding TooltipText}"
+                                                                         automation:AutomationProperties.Name="{Binding Name}" />
                                             </DataTemplate>
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>
-                                    <TextBlock x:Name="PreviewText" Text="{Binding PrimaryPreviewText}" FontSize="12.5" Foreground="{DynamicResource ForegroundBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                </DockPanel>
+                                </StackPanel>
                             </StackPanel>
                         </Grid>
                     </Grid>
-                </Border>
+                    </Border>
+
+                    <Border x:Name="DropInsertBeforeBar"
+                            Height="3"
+                            CornerRadius="1.5"
+                            Margin="6,0,6,0"
+                            VerticalAlignment="Top"
+                            Background="{DynamicResource AccentTextBrush}"
+                            Opacity="0"
+                            IsHitTestVisible="False" />
+                    <Border x:Name="DropInsertAfterBar"
+                            Height="3"
+                            CornerRadius="1.5"
+                            Margin="6,0,6,0"
+                            VerticalAlignment="Bottom"
+                            Background="{DynamicResource AccentTextBrush}"
+                            Opacity="0"
+                            IsHitTestVisible="False" />
+                </Grid>
             </StackPanel>
             <DataTemplate.Triggers>
                 <DataTrigger Binding="{Binding IsUrl}" Value="True">
@@ -660,6 +760,18 @@
                     <Setter TargetName="SecondaryActions" Property="Opacity" Value="1.0" />
                     <Setter TargetName="StarBtn" Property="Opacity" Value="1.0" />
                 </DataTrigger>
+                <DataTrigger Binding="{Binding IsSwapSource}" Value="True">
+                    <Setter TargetName="CardRoot" Property="Opacity" Value="0.58" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsDragging}" Value="True">
+                    <Setter TargetName="CardRoot" Property="Opacity" Value="0.52" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsDropInsertBefore}" Value="True">
+                    <Setter TargetName="DropInsertBeforeBar" Property="Opacity" Value="1" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsDropInsertAfter}" Value="True">
+                    <Setter TargetName="DropInsertAfterBar" Property="Opacity" Value="1" />
+                </DataTrigger>
             </DataTemplate.Triggers>
         </DataTemplate>
 
@@ -667,19 +779,27 @@
              TEMPLATE 3: Gestalt 2-Column Spatial Bento Tile
              =================================================================== -->
         <DataTemplate x:Key="GestaltBentoCardTemplate">
-            <Border x:Name="CardRoot"
-                    Background="{DynamicResource CardBackgroundBrush}"
-                    BorderBrush="{DynamicResource BorderSubtleBrush}"
-                    BorderThickness="1"
-                    CornerRadius="12"
-                    Padding="11,9,11,8"
-                    MinHeight="148"
-                    VerticalAlignment="Stretch"
-                    Cursor="Hand"
-                    ContextMenu="{StaticResource CardContextMenu}"
-                    MouseLeftButtonDown="OnCardMouseLeftButtonDown"
-                    MouseDown="OnCardMouseDown"
-                    MouseRightButtonDown="OnCardMouseRightButtonDown">
+            <Grid>
+                <Border x:Name="CardRoot"
+                        AllowDrop="True"
+                        Background="{DynamicResource CardBackgroundBrush}"
+                        BorderBrush="{DynamicResource BorderSubtleBrush}"
+                        BorderThickness="1"
+                        CornerRadius="12"
+                        Padding="11,9,11,8"
+                        MinHeight="148"
+                        VerticalAlignment="Stretch"
+                        Cursor="Hand"
+                        ContextMenu="{StaticResource CardContextMenu}"
+                        MouseLeftButtonDown="OnCardMouseLeftButtonDown"
+                        MouseLeftButtonUp="OnCardMouseLeftButtonUp"
+                        MouseMove="OnCardMouseMove"
+                        MouseDown="OnCardMouseDown"
+                        MouseRightButtonDown="OnCardMouseRightButtonDown"
+                        DragEnter="OnCardDragOver"
+                        DragOver="OnCardDragOver"
+                        DragLeave="OnCardDragLeave"
+                        Drop="OnCardDrop">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -785,13 +905,19 @@
                                 <Border Visibility="{Binding HasTemplateVariables, Converter={StaticResource BoolToVis}}" Background="{DynamicResource TemplateVarBgBrush}" BorderBrush="{DynamicResource TemplateVarBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="5,1" Margin="0,0,4,2">
                                     <TextBlock Text="{}{{var}}" FontFamily="{StaticResource MonoFontFamily}" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource TemplateVarFgBrush}" />
                                 </Border>
-                                <ItemsControl ItemsSource="{Binding Tags}" Visibility="{Binding HasTags, Converter={StaticResource BoolToVis}}">
+                                <ItemsControl ItemsSource="{Binding TagChips}" Visibility="{Binding HasTags, Converter={StaticResource BoolToVis}}">
                                     <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
-                                            <Border Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="6,1" Margin="0,0,4,2">
-                                                <TextBlock Text="{Binding}" FontSize="9.5" Foreground="{DynamicResource ForegroundVariantBrush}" />
-                                            </Border>
+                                            <infra:LiteralTextButton Content="{Binding Name}"
+                                                                     Style="{StaticResource CardTagChipButtonStyle}"
+                                                                     FontSize="9.5"
+                                                                     Padding="6,1"
+                                                                     Margin="0,0,4,2"
+                                                                     Command="{Binding DataContext.ToggleTagFilterCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                     CommandParameter="{Binding Name}"
+                                                                     ToolTip="{Binding TooltipText}"
+                                                                     automation:AutomationProperties.Name="{Binding Name}" />
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
@@ -799,7 +925,25 @@
                         </DockPanel>
                     </Border>
                 </Grid>
-            </Border>
+                </Border>
+
+                <Border x:Name="DropInsertBeforeBar"
+                        Height="3"
+                        CornerRadius="1.5"
+                        Margin="10,0,10,0"
+                        VerticalAlignment="Top"
+                        Background="{DynamicResource AccentTextBrush}"
+                        Opacity="0"
+                        IsHitTestVisible="False" />
+                <Border x:Name="DropInsertAfterBar"
+                        Height="3"
+                        CornerRadius="1.5"
+                        Margin="10,0,10,0"
+                        VerticalAlignment="Bottom"
+                        Background="{DynamicResource AccentTextBrush}"
+                        Opacity="0"
+                        IsHitTestVisible="False" />
+            </Grid>
             <DataTemplate.Triggers>
                 <DataTrigger Binding="{Binding HasTemplateVariables}" Value="True">
                     <Setter TargetName="BentoTypeBox" Property="Background" Value="{DynamicResource TemplateVarBgBrush}" />
@@ -827,6 +971,18 @@
                     <Setter TargetName="CardRoot" Property="Background" Value="{DynamicResource CardSelectedBackgroundBrush}" />
                     <Setter TargetName="CardRoot" Property="BorderBrush" Value="{DynamicResource CardSelectedBorderBrush}" />
                     <Setter TargetName="CardRoot" Property="BorderThickness" Value="1.5" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsSwapSource}" Value="True">
+                    <Setter TargetName="CardRoot" Property="Opacity" Value="0.58" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsDragging}" Value="True">
+                    <Setter TargetName="CardRoot" Property="Opacity" Value="0.52" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsDropInsertBefore}" Value="True">
+                    <Setter TargetName="DropInsertBeforeBar" Property="Opacity" Value="1" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsDropInsertAfter}" Value="True">
+                    <Setter TargetName="DropInsertAfterBar" Property="Opacity" Value="1" />
                 </DataTrigger>
             </DataTemplate.Triggers>
         </DataTemplate>
@@ -879,10 +1035,21 @@
         <DataTemplate x:Key="HorizontalLibraryTabTemplate">
             <infra:AutomationGroupControl automation:AutomationProperties.AutomationId="{Binding AutomationId}"
                                           automation:AutomationProperties.Name="{Binding DisplayName}">
-                <Grid Cursor="Hand"
+                <Grid x:Name="TabContainer"
+                      Cursor="Hand"
+                      AllowDrop="True"
+                      Focusable="True"
+                      FocusVisualStyle="{x:Null}"
+                      InputMethod.IsInputMethodEnabled="False"
+                      InputMethod.PreferredImeState="Off"
                       Background="Transparent"
                       Margin="0,0,6,0"
-                      MouseLeftButtonDown="OnLibraryTabMouseLeftButtonDown">
+                      ContextMenu="{StaticResource LibraryTabContextMenu}"
+                      MouseLeftButtonDown="OnLibraryTabMouseLeftButtonDown"
+                      DragEnter="OnLibraryTabDragOver"
+                      DragOver="OnLibraryTabDragOver"
+                      DragLeave="OnLibraryTabDragLeave"
+                      Drop="OnLibraryTabDrop">
                     <Border x:Name="TabBorder"
                             Background="{DynamicResource TabUnselectedBackgroundBrush}"
                             BorderBrush="{DynamicResource TabUnselectedBorderBrush}"
@@ -945,6 +1112,17 @@
                     <Setter TargetName="TabBorder" Property="BorderBrush" Value="{DynamicResource AccentPrimaryBrush}" />
                     <Setter TargetName="TabBorder" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
                 </DataTrigger>
+                <Trigger SourceName="TabContainer" Property="IsKeyboardFocused" Value="True">
+                    <Setter TargetName="TabBorder" Property="BorderBrush" Value="{DynamicResource AccentSecondaryBrush}" />
+                </Trigger>
+                <DataTrigger Binding="{Binding IsDragOverTarget}" Value="True">
+                    <Setter TargetName="TabBorder" Property="BorderBrush" Value="{DynamicResource AccentTextBrush}" />
+                    <Setter TargetName="TabBorder" Property="BorderThickness" Value="2" />
+                    <Setter TargetName="TabBorder" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                    <Setter TargetName="TabNameText" Property="Foreground" Value="{DynamicResource AccentTextBrush}" />
+                    <Setter TargetName="TabCountBadge" Property="Background" Value="{DynamicResource AccentPrimaryBrush}" />
+                    <Setter TargetName="TabCountText" Property="Foreground" Value="{DynamicResource AccentForegroundBrush}" />
+                </DataTrigger>
             </DataTemplate.Triggers>
         </DataTemplate>
 
@@ -952,10 +1130,21 @@
         <DataTemplate x:Key="VerticalSidebarLibraryTabTemplate">
             <infra:AutomationGroupControl automation:AutomationProperties.AutomationId="{Binding AutomationId}"
                                           automation:AutomationProperties.Name="{Binding DisplayName}">
-                <Grid Cursor="Hand"
+                <Grid x:Name="TabContainer"
+                      Cursor="Hand"
+                      AllowDrop="True"
+                      Focusable="True"
+                      FocusVisualStyle="{x:Null}"
+                      InputMethod.IsInputMethodEnabled="False"
+                      InputMethod.PreferredImeState="Off"
                       Background="Transparent"
                       Margin="8,2.5"
-                      MouseLeftButtonDown="OnLibraryTabMouseLeftButtonDown">
+                      ContextMenu="{StaticResource LibraryTabContextMenu}"
+                      MouseLeftButtonDown="OnLibraryTabMouseLeftButtonDown"
+                      DragEnter="OnLibraryTabDragOver"
+                      DragOver="OnLibraryTabDragOver"
+                      DragLeave="OnLibraryTabDragLeave"
+                      Drop="OnLibraryTabDrop">
                     <Border x:Name="TabBorder"
                             Background="Transparent"
                             BorderBrush="Transparent"
@@ -1019,6 +1208,17 @@
                 <DataTrigger Binding="{Binding IsSwapTarget}" Value="True">
                     <Setter TargetName="TabBorder" Property="BorderBrush" Value="{DynamicResource AccentPrimaryBrush}" />
                     <Setter TargetName="TabBorder" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                </DataTrigger>
+                <Trigger SourceName="TabContainer" Property="IsKeyboardFocused" Value="True">
+                    <Setter TargetName="TabBorder" Property="BorderBrush" Value="{DynamicResource AccentSecondaryBrush}" />
+                </Trigger>
+                <DataTrigger Binding="{Binding IsDragOverTarget}" Value="True">
+                    <Setter TargetName="TabBorder" Property="BorderBrush" Value="{DynamicResource AccentTextBrush}" />
+                    <Setter TargetName="TabBorder" Property="BorderThickness" Value="2" />
+                    <Setter TargetName="TabBorder" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                    <Setter TargetName="TabNameText" Property="Foreground" Value="{DynamicResource AccentTextBrush}" />
+                    <Setter TargetName="TabCountBadge" Property="Background" Value="{DynamicResource AccentPrimaryBrush}" />
+                    <Setter TargetName="TabCountText" Property="Foreground" Value="{DynamicResource AccentForegroundBrush}" />
                 </DataTrigger>
             </DataTemplate.Triggers>
         </DataTemplate>
@@ -1512,7 +1712,8 @@
                         </Border>
 
                         <!-- Adaptive Libraries ItemsControl -->
-                        <ScrollViewer>
+                        <ScrollViewer x:Name="LibraryTabsScrollViewer"
+                                      PreviewMouseWheel="OnLibraryTabsPreviewMouseWheel">
                             <ScrollViewer.Style>
                                 <Style TargetType="ScrollViewer">
                                     <Setter Property="HorizontalScrollBarVisibility" Value="Auto" />
@@ -1685,8 +1886,9 @@
 
                             <Border Width="1" Height="12" Background="{DynamicResource BorderSubtleBrush}" Margin="0,0,6,0" VerticalAlignment="Center" />
 
-                            <ComboBox ItemsSource="{Binding AvailableTags}"
-                                      SelectedItem="{Binding SelectedTagFilter}"
+                            <ComboBox ItemsSource="{Binding AvailableTagOptions}"
+                                      SelectedItem="{Binding SelectedTagFilterOption}"
+                                      DisplayMemberPath="DisplayName"
                                       Style="{StaticResource SurfaceComboBoxStyle}"
                                       MinWidth="104"
                                       Height="26"

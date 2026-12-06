@@ -222,7 +222,10 @@ public sealed class AppController : IDisposable
     {
         try
         {
-            _services.Database.UpsertClipboardContent(item);
+            lock (_mainViewModel.ClipboardWriteGate)
+            {
+                _services.Database.UpsertClipboardContent(item);
+            }
             RunOnUiThread(() => _mainViewModel.ReloadLibrariesAndContents(_mainViewModel.SelectedLibrary?.Id));
         }
         catch (Exception ex)

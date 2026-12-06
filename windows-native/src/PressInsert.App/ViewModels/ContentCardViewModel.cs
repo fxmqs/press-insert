@@ -8,6 +8,27 @@ using PressInsert.Core.Contracts;
 
 namespace PressInsert.App.ViewModels;
 
+public sealed class CardTagChip : ObservableObject
+{
+    private string _tooltipText;
+
+    public CardTagChip(string name, bool isActive, string tooltipText)
+    {
+        Name = name;
+        IsActive = isActive;
+        _tooltipText = tooltipText;
+    }
+
+    public string Name { get; }
+    public bool IsActive { get; }
+
+    public string TooltipText
+    {
+        get => _tooltipText;
+        set => SetProperty(ref _tooltipText, value);
+    }
+}
+
 public sealed class ContentCardViewModel : ObservableObject
 {
     private bool _isSelected;
@@ -15,6 +36,9 @@ public sealed class ContentCardViewModel : ObservableObject
     private bool _isFirstStarred;
     private bool _isFirstUnstarred;
     private bool _isSwapSource;
+    private bool _isDragging;
+    private bool _isDropInsertBefore;
+    private bool _isDropInsertAfter;
     private bool _isEditingRapidId;
     private string _editingRapidIdText;
     private bool _isEditingRapidAlias;
@@ -26,13 +50,22 @@ public sealed class ContentCardViewModel : ObservableObject
         ContentRecord record,
         string? libraryName,
         IReadOnlyList<string> templateVariables,
-        ThumbnailLoader thumbnailLoader)
+        ThumbnailLoader thumbnailLoader,
+        string? activeTagFilter = null,
+        Func<string, string>? tagTooltipFormatter = null)
     {
         Record = record;
         LibraryName = libraryName;
         TemplateVariables = templateVariables;
         _editingRapidIdText = record.RapidId.ToString();
         _editingRapidAliasText = record.RapidAlias ?? string.Empty;
+        TagChips = record.Tags
+            .Select(tag => new CardTagChip(
+                tag,
+                activeTagFilter is not null &&
+                string.Equals(tag, activeTagFilter, StringComparison.OrdinalIgnoreCase),
+                tagTooltipFormatter is not null ? tagTooltipFormatter(tag) : tag))
+            .ToList();
 
         FileSubtype = record.ContentType == ContentType.File
             ? ThumbnailLoader.ClassifyFileSubtype(record.FilePath)
@@ -75,6 +108,7 @@ public sealed class ContentCardViewModel : ObservableObject
     public string? NoteText => Record.NoteText;
     public bool HasNote => !string.IsNullOrWhiteSpace(Record.NoteText);
     public IReadOnlyList<string> Tags => Record.Tags;
+    public IReadOnlyList<CardTagChip> TagChips { get; }
     public bool HasTags => Record.Tags.Count > 0;
     public IReadOnlyList<string> TemplateVariables { get; }
     public bool HasTemplateVariables => TemplateVariables.Count > 0;
@@ -170,6 +204,24 @@ public sealed class ContentCardViewModel : ObservableObject
     {
         get => _isSwapSource;
         set => SetProperty(ref _isSwapSource, value);
+    }
+
+    public bool IsDragging
+    {
+        get => _isDragging;
+        set => SetProperty(ref _isDragging, value);
+    }
+
+    public bool IsDropInsertBefore
+    {
+        get => _isDropInsertBefore;
+        set => SetProperty(ref _isDropInsertBefore, value);
+    }
+
+    public bool IsDropInsertAfter
+    {
+        get => _isDropInsertAfter;
+        set => SetProperty(ref _isDropInsertAfter, value);
     }
 
     public bool IsEditingRapidId

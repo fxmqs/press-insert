@@ -122,15 +122,29 @@ public sealed class FakeClipboardEngine : IClipboardEngine
 {
     public string? LastText { get; private set; }
     public IReadOnlyList<string>? LastFileList { get; private set; }
+    public ClipboardCapturedItem? NextCapturedItem { get; set; }
+    public bool FailWrites { get; set; }
 
     public IClipboardSnapshot CaptureSnapshot() => new FakeClipboardSnapshot();
     public void RestoreSnapshot(IClipboardSnapshot snapshot) { }
-    public bool SetText(string text) { LastText = text; LastFileList = null; return true; }
+    public bool SetText(string text)
+    {
+        if (FailWrites) return false;
+        LastText = text;
+        LastFileList = null;
+        return true;
+    }
     public string? GetText() => LastText;
-    public bool SetFileList(IReadOnlyList<string> filePaths) { LastFileList = filePaths.ToList(); LastText = null; return true; }
+    public bool SetFileList(IReadOnlyList<string> filePaths)
+    {
+        if (FailWrites) return false;
+        LastFileList = filePaths.ToList();
+        LastText = null;
+        return true;
+    }
     public bool IsTextReady(string expectedText) => LastText == expectedText;
     public bool IsFileListReady() => LastFileList is { Count: > 0 };
-    public ClipboardCapturedItem? ReadCurrentItem() => null;
+    public ClipboardCapturedItem? ReadCurrentItem() => NextCapturedItem;
     public uint GetSequenceNumber() => 1;
 }
 
@@ -138,6 +152,7 @@ public sealed class FakeClipboardMonitorService : IClipboardMonitorService
 {
     public bool IsRunning { get; private set; }
     public int PauseCount { get; private set; }
+    public int TotalPauseAcquires { get; private set; }
     public event EventHandler<ClipboardCapturedItem>? ClipboardChanged;
 
     public void Start() => IsRunning = true;
@@ -145,6 +160,7 @@ public sealed class FakeClipboardMonitorService : IClipboardMonitorService
     public IDisposable PauseMonitoring()
     {
         PauseCount++;
+        TotalPauseAcquires++;
         return new ActionDisposable(() => PauseCount--);
     }
 

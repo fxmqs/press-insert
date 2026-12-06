@@ -15,6 +15,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="PressInsert.App.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Content Include="Assets\sounds\*.mp3" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\icon.ico" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
