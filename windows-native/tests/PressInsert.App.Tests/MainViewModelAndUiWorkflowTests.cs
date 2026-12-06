@@ -1658,6 +1658,159 @@ public sealed class MainViewModelAndUiWorkflowTests(WpfStaTestHost host)
         });
     }
 
+    [Fact]
+    public void TactileDeckCards_E2EClickTargetHitTest_ClearsAllInteractiveControlsAndDock_AndCtrlClickOrdersCorrectly()
+    {
+        host.Run(() =>
+        {
+            using var services = new TestAppServices();
+            var (vm, theme, _, sound, _, _) = CreateVmStack(services);
+            try
+            {
+                vm.CreateLibrary("E2E Native Library");
+                var libId = vm.SelectedLibrary!.Id;
+                var pngPath = WpfStaTestHost.CreateSamplePreviewPng(Path.Combine(services.TempRoot, "sample-e2e.png"));
+
+                // Exact E2E Step 2 creation order: Card_1 (intro_a), Card_2 (site_u), Card_3 (pic_f), Card_4 (tpl_greet)
+                // plus an unaliased Card_5 (+ Alias) to verify neither EditAliasButton nor AddAliasButton intercepts clicks.
+                var r1 = services.Database.CreateContent(new CreateContentRequest(libId, ContentType.Text, TextValue: "Alpha intro text", RapidAlias: "intro_a", NoteText: "E2E intro text", Tags: ["e2e", "text"]));
+                var r2 = services.Database.CreateContent(new CreateContentRequest(libId, ContentType.Url, UrlValue: "https://pressinsert.example.test/docs", RapidAlias: "site_u", NoteText: "E2E docs url", Tags: ["e2e", "url"]));
+                var r3 = services.Database.CreateContent(new CreateContentRequest(libId, ContentType.File, FilePath: pngPath, RapidAlias: "pic_f", NoteText: "E2E sample png", Tags: ["e2e", "image"]));
+                var r4 = services.Database.CreateContent(new CreateContentRequest(libId, ContentType.Text, TextValue: "Hello {{user}} in {{city}}!", RapidAlias: "tpl_greet", NoteText: "E2E template greeting", Tags: ["e2e", "template"]));
+                var r5 = services.Database.CreateContent(new CreateContentRequest(libId, ContentType.Text, TextValue: "Unaliased snippet with + Alias pill", RapidAlias: null, Tags: ["e2e"]));
+                vm.ReloadLibrariesAndContents(libId);
+
+                var window = new MainWindow(vm)
+                {
+                    Width = 800,
+                    Height = 960,
+                    WindowStartupLocation = WindowStartupLocation.Manual,
+                    Left = 40,
+                    Top = 20,
+                    ShowActivated = false,
+                };
+
+                try
+                {
+                    window.Show();
+                    WpfStaTestHost.PumpDispatcher();
+
+                    foreach (var (targetW, targetH) in new[] { (800.0, 960.0), (800.0, 672.0) })
+                    {
+                        vm.ClearSelection();
+                        if (window.Content is FrameworkElement fe && fe.ActualWidth > 0 && fe.ActualHeight > 0)
+                        {
+                            window.Width += targetW - fe.ActualWidth;
+                            window.Height += targetH - fe.ActualHeight;
+                        }
+                        vm.UpdateWindowWidth(targetW);
+                        window.UpdateLayout();
+                        WpfStaTestHost.PumpDispatcher();
+
+                        var rootContent = (FrameworkElement)window.Content;
+                        var contentList = FindVisualChildByAutomationId<ListBox>(window, "ContentList")!;
+
+                        static void AssertSafeCardHitPoint(FrameworkElement root, ListBox list, long rapidId, string stage)
+                        {
+                            var item = FindVisualChildByAutomationId<ListBoxItem>(list, $"ContentCard_{rapidId}");
+                            Assert.NotNull(item);
+                            item!.BringIntoView();
+                            root.UpdateLayout();
+                            WpfStaTestHost.PumpDispatcher();
+
+                            var rect = item.TransformToAncestor(root)
+                                .TransformBounds(new Rect(0, 0, item.ActualWidth, item.ActualHeight));
+                            foreach (var yRatio in new[] { 0.60, 0.65 })
+                            {
+                                var clickPt = new Point(rect.Left + (rect.Width * 0.45), rect.Top + (rect.Height * yRatio));
+                                var hit = root.InputHitTest(clickPt) as DependencyObject;
+                                Assert.NotNull(hit);
+
+                                // Walk up from hit visual: must NOT land inside any ButtonBase, TextBoxBase, or SelectionCommandDock,
+                                // and MUST land inside the target CardRoot!
+                                var hitInsideCardRoot = false;
+                                var chain = new List<string>();
+                                DependencyObject? cur = hit;
+                                while (cur is not null)
+                                {
+                                    var feCur = cur as FrameworkElement;
+                                    chain.Add($"{cur.GetType().Name}({feCur?.Name ?? ""}/{AutomationProperties.GetAutomationId(cur)})");
+                                    Assert.False(
+                                        cur is System.Windows.Controls.Primitives.ButtonBase or System.Windows.Controls.Primitives.TextBoxBase,
+                                        $"InputHitTest at (0.45w,{yRatio:F2}h) on ContentCard_{rapidId} ({stage}) landed inside interactive control {cur.GetType().Name} ('{AutomationProperties.GetAutomationId(cur)}').");
+                                    Assert.False(
+                                        string.Equals(AutomationProperties.GetAutomationId(cur), "SelectionCommandDock", StringComparison.Ordinal),
+                                        $"InputHitTest at (0.45w,{yRatio:F2}h) on ContentCard_{rapidId} ({stage}) was intercepted by SelectionCommandDock!");
+                                    if (cur is Border { Name: "CardRoot" })
+                                    {
+                                        hitInsideCardRoot = true;
+                                    }
+                                    if (ReferenceEquals(cur, item))
+                                    {
+                                        break;
+                                    }
+                                    cur = VisualTreeHelper.GetParent(cur);
+                                }
+
+                                Assert.True(
+                                    hitInsideCardRoot,
+                                    $"InputHitTest at ({clickPt.X:F1},{clickPt.Y:F1}) in rect=({rect.Left:F1},{rect.Top:F1},{rect.Width:F1}x{rect.Height:F1}) on ContentCard_{rapidId} ({stage}) missed CardRoot; chain=[{string.Join(" -> ", chain)}]");
+                            }
+                        }
+
+                        // Verify all 5 cards (4 E2E + 1 unaliased) have clean hit targets before selection
+                        foreach (var rec in new[] { r5, r4, r3, r2, r1 })
+                        {
+                            AssertSafeCardHitPoint(rootContent, contentList, rec.RapidId, $"{targetW}x{targetH}-initial");
+                        }
+
+                        // Verify EditAliasButton AutomationPeer preserves underscores verbatim ("--intro_a", never stripped to "--introa")
+                        var card1Item = FindVisualChildByAutomationId<ListBoxItem>(contentList, $"ContentCard_{r1.RapidId}")!;
+                        var editAliasBtn = FindVisualChildByAutomationId<Button>(card1Item, "EditAliasButton");
+                        Assert.NotNull(editAliasBtn);
+                        var aliasPeer = System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(editAliasBtn!);
+                        Assert.Equal("--intro_a", aliasPeer.GetName());
+
+                        // Step 3 simulation: Click Card_2 (WithCtrl=False) -> SelectionCommandDock appears!
+                        var card2 = vm.ContentList.Single(c => c.Id == r2.Id);
+                        var card1 = vm.ContentList.Single(c => c.Id == r1.Id);
+                        var card3 = vm.ContentList.Single(c => c.Id == r3.Id);
+                        var card4 = vm.ContentList.Single(c => c.Id == r4.Id);
+
+                        vm.HandleCardClick(card2, isCtrl: false, isShift: false);
+                        window.UpdateLayout();
+                        WpfStaTestHost.PumpDispatcher();
+                        Assert.True(vm.IsSelectionDockVisible);
+                        Assert.Equal("selected", card2.SelectionOrderStatus);
+
+                        // While SelectionCommandDock is visible, ContentCard_1's (0.45w, 0.60h) hit point must STILL clear Dock!
+                        AssertSafeCardHitPoint(rootContent, contentList, r1.RapidId, $"{targetW}x{targetH}-dock-visible");
+
+                        // Ctrl+Click Card_1 -> Card_2 becomes #1, Card_1 becomes #2!
+                        vm.HandleCardClick(card1, isCtrl: true, isShift: false);
+                        window.UpdateLayout();
+                        WpfStaTestHost.PumpDispatcher();
+                        Assert.Equal("#1", card2.SelectionOrderStatus);
+                        Assert.Equal("#2", card1.SelectionOrderStatus);
+                        Assert.Equal(string.Empty, card3.SelectionOrderStatus);
+                        Assert.Equal(string.Empty, card4.SelectionOrderStatus);
+                    }
+                }
+                finally
+                {
+                    window.AllowFinalClose();
+                    window.Close();
+                }
+            }
+            finally
+            {
+                vm.Dispose();
+                sound.Dispose();
+                theme.Dispose();
+            }
+        });
+    }
+
     private static Color CompositeOver(Color fg, Color bg, double opacity)
     {
         var a = Math.Clamp((fg.A / 255.0) * opacity, 0.0, 1.0);

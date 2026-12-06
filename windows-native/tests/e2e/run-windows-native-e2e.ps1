@@ -557,49 +557,55 @@ namespace PressInsertE2E
             }
         }
 
-        private static void MoveCursorPhysical(int x, int y)
+        private static POINT MoveCursorPhysical(int x, int y)
         {
-            SetCursorPos(x, y);
-            Thread.Sleep(25);
-
-            POINT pt;
-            if (GetCursorPos(out pt) && Math.Abs(pt.X - x) <= 2 && Math.Abs(pt.Y - y) <= 2)
+            POINT pt = new POINT { X = x, Y = y };
+            for (int attempt = 0; attempt < 3; attempt++)
             {
-                return;
+                SetCursorPos(x, y);
+                Thread.Sleep(12);
+                if (GetCursorPos(out pt) && Math.Abs(pt.X - x) <= 3 && Math.Abs(pt.Y - y) <= 3)
+                {
+                    return pt;
+                }
+
+                // Fallback: normalized SendInput absolute move across full physical virtual desktop.
+                int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+                int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+                int vw = Math.Max(1, GetSystemMetrics(SM_CXVIRTUALSCREEN));
+                int vh = Math.Max(1, GetSystemMetrics(SM_CYVIRTUALSCREEN));
+
+                int normX = (int)Math.Round(((double)(x - vx) * 65535.0) / Math.Max(1, vw - 1));
+                int normY = (int)Math.Round(((double)(y - vy) * 65535.0) / Math.Max(1, vh - 1));
+                normX = Math.Max(0, Math.Min(65535, normX));
+                normY = Math.Max(0, Math.Min(65535, normY));
+
+                INPUT[] move = new INPUT[1];
+                move[0].type = INPUT_MOUSE;
+                move[0].U.mi.dx = normX;
+                move[0].U.mi.dy = normY;
+                move[0].U.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+                SendInput(1, move, Marshal.SizeOf(typeof(INPUT)));
+                Thread.Sleep(12);
+                if (GetCursorPos(out pt) && Math.Abs(pt.X - x) <= 3 && Math.Abs(pt.Y - y) <= 3)
+                {
+                    return pt;
+                }
             }
 
-            // Fallback: normalized SendInput absolute move across full physical virtual desktop.
-            int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
-            int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
-            int vw = Math.Max(1, GetSystemMetrics(SM_CXVIRTUALSCREEN));
-            int vh = Math.Max(1, GetSystemMetrics(SM_CYVIRTUALSCREEN));
-
-            int normX = (int)Math.Round(((double)(x - vx) * 65535.0) / Math.Max(1, vw - 1));
-            int normY = (int)Math.Round(((double)(y - vy) * 65535.0) / Math.Max(1, vh - 1));
-            normX = Math.Max(0, Math.Min(65535, normX));
-            normY = Math.Max(0, Math.Min(65535, normY));
-
-            INPUT[] move = new INPUT[1];
-            move[0].type = INPUT_MOUSE;
-            move[0].U.mi.dx = normX;
-            move[0].U.mi.dy = normY;
-            move[0].U.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
-            SendInput(1, move, Marshal.SizeOf(typeof(INPUT)));
-            Thread.Sleep(25);
+            if (!GetCursorPos(out pt))
+            {
+                pt = new POINT { X = x, Y = y };
+            }
+            return pt;
         }
 
         public static int[] ClickAt(int x, int y, bool withCtrl, bool withShift)
         {
             ReleaseAllModifiers();
-            MoveCursorPhysical(x, y);
-            Thread.Sleep(45);
 
-            POINT landed;
-            if (!GetCursorPos(out landed))
-            {
-                landed = new POINT { X = x, Y = y };
-            }
-
+            // Hold modifiers BEFORE positioning the cursor so no modifier sleep creates a drift window
+            // between final SetCursorPos(x, y) and MOUSEEVENTF_LEFTDOWN.
             if (withCtrl)
             {
                 SendOneKey(VK_LCONTROL, false);
@@ -611,28 +617,37 @@ namespace PressInsertE2E
                 Thread.Sleep(45);
             }
 
-            // Send DOWN and UP as distinct timed inputs so WPF hit-testing and modifier checks settle cleanly.
+            POINT landed = MoveCursorPhysical(x, y);
+
+            // Re-pin cursor immediately before LEFTDOWN (zero sleep gap) to eliminate physical mouse/RDP jitter.
+            SetCursorPos(x, y);
+            if (!GetCursorPos(out landed))
+            {
+                landed = new POINT { X = x, Y = y };
+            }
+
             INPUT[] down = new INPUT[1];
             down[0].type = INPUT_MOUSE;
             down[0].U.mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
             SendInput(1, down, Marshal.SizeOf(typeof(INPUT)));
-            Thread.Sleep(45);
+            Thread.Sleep(40);
 
+            SetCursorPos(x, y);
             INPUT[] up = new INPUT[1];
             up[0].type = INPUT_MOUSE;
             up[0].U.mi.dwFlags = MOUSEEVENTF_LEFTUP;
             SendInput(1, up, Marshal.SizeOf(typeof(INPUT)));
-            Thread.Sleep(45);
+            Thread.Sleep(35);
 
             if (withShift)
             {
                 SendOneKey(VK_LSHIFT, true);
-                Thread.Sleep(30);
+                Thread.Sleep(25);
             }
             if (withCtrl)
             {
                 SendOneKey(VK_LCONTROL, true);
-                Thread.Sleep(35);
+                Thread.Sleep(30);
             }
 
             return new int[] { landed.X, landed.Y };
@@ -1119,6 +1134,7 @@ function Click-UiaCard {
     param(
         [System.Windows.Automation.AutomationElement]$CardElement,
         [System.Windows.Automation.AutomationElement]$ScrollContainer = $null,
+        [System.Windows.Automation.AutomationElement]$MainWindow = $null,
         [switch]$WithCtrl
     )
     Scroll-UiaElementIntoView -Element $CardElement
@@ -1132,17 +1148,33 @@ function Click-UiaCard {
         throw "Card '$aid' is still offscreen after ScrollIntoView() (rect=$rect)."
     }
 
-    # Aim at lower-middle body of card to avoid top-left RapidId badge and right-side icon buttons.
+    # Aim at lower-middle body of card to avoid top badge/button header strip (EditAliasButton/AddAliasButton/Insert/Icons).
     $cx = [int][Math]::Round($rect.Left + $rect.Width * 0.45)
-    $cy = [int][Math]::Round($rect.Top + $rect.Height * 0.60)
+    $cy = [int][Math]::Round($rect.Top + $rect.Height * 0.65)
 
     if ($null -ne $ScrollContainer) {
         $cRect = $ScrollContainer.Current.BoundingRectangle
         if ($cRect.Width -gt 0 -and $cRect.Height -gt 0) {
             $visTop = [Math]::Max($rect.Top + 6.0, $cRect.Top + 6.0)
             $visBottom = [Math]::Min($rect.Bottom - 6.0, $cRect.Bottom - 6.0)
+
+            # Avoid clicking through the floating SelectionCommandDock when it is visible near the bottom.
+            if ($null -ne $MainWindow) {
+                try {
+                    $dockCond = New-Object System.Windows.Automation.PropertyCondition(
+                        [System.Windows.Automation.AutomationElement]::AutomationIdProperty, "SelectionCommandDock")
+                    $dockEl = $MainWindow.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $dockCond)
+                    if ($null -ne $dockEl -and -not $dockEl.Current.IsOffscreen) {
+                        $dockRect = $dockEl.Current.BoundingRectangle
+                        if ($dockRect.Height -gt 0 -and $dockRect.Top -lt $visBottom) {
+                            $visBottom = [Math]::Min($visBottom, $dockRect.Top - 6.0)
+                        }
+                    }
+                } catch {}
+            }
+
             if ($visBottom -le $visTop) {
-                throw "Card '$aid' (rect=$rect) is outside ScrollContainer viewport (rect=$cRect)."
+                throw "Card '$aid' (rect=$rect) is outside unoccluded ScrollContainer viewport (rect=$cRect)."
             }
             if ($cy -lt $visTop -or $cy -gt $visBottom) {
                 $cy = [int][Math]::Round(($visTop + $visBottom) / 2.0)
@@ -1150,10 +1182,20 @@ function Click-UiaCard {
         }
     }
 
-    $pos = [PressInsertE2E.NativeDriver]::ClickAt($cx, $cy, $WithCtrl.IsPresent, $false)
-    Write-Info ("  Clicked {0} (WithCtrl={1}) rect=({2},{3},{4}x{5}) target=({6},{7}) cursor=({8},{9})" -f `
-        $aid, $WithCtrl.IsPresent, [int][Math]::Round($rect.Left), [int][Math]::Round($rect.Top), `
-        [int][Math]::Round($rect.Width), [int][Math]::Round($rect.Height), $cx, $cy, $pos[0], $pos[1])
+    $pos = $null
+    for ($clickAttempt = 1; $clickAttempt -le 2; $clickAttempt++) {
+        $pos = [PressInsertE2E.NativeDriver]::ClickAt($cx, $cy, $WithCtrl.IsPresent, $false)
+        $dx = [Math]::Abs([int]$pos[0] - $cx)
+        $dy = [Math]::Abs([int]$pos[1] - $cy)
+        Write-Info ("  Clicked {0} (WithCtrl={1}, attempt={2}) rect=({3},{4},{5}x{6}) target=({7},{8}) cursor=({9},{10})" -f `
+            $aid, $WithCtrl.IsPresent, $clickAttempt, [int][Math]::Round($rect.Left), [int][Math]::Round($rect.Top), `
+            [int][Math]::Round($rect.Width), [int][Math]::Round($rect.Height), $cx, $cy, $pos[0], $pos[1])
+        if ($dx -le 4 -and $dy -le 4) {
+            break
+        }
+        Write-Info "  WARNING: cursor drifted by (${dx}px, ${dy}px) before click; retrying pin & click..."
+        Start-Sleep -Milliseconds 60
+    }
 }
 
 function Click-UiaCenter {
@@ -1166,10 +1208,19 @@ function Click-UiaCenter {
     }
     $cx = [int][Math]::Round($rect.Left + $rect.Width * 0.5)
     $cy = [int][Math]::Round($rect.Top + $rect.Height * 0.5)
-    $pos = [PressInsertE2E.NativeDriver]::ClickAt($cx, $cy, $false, $false)
-    Write-Info ("  Clicked element '{0}' rect=({1},{2},{3}x{4}) target=({5},{6}) cursor=({7},{8})" -f `
-        $aid, [int][Math]::Round($rect.Left), [int][Math]::Round($rect.Top), `
-        [int][Math]::Round($rect.Width), [int][Math]::Round($rect.Height), $cx, $cy, $pos[0], $pos[1])
+    for ($clickAttempt = 1; $clickAttempt -le 2; $clickAttempt++) {
+        $pos = [PressInsertE2E.NativeDriver]::ClickAt($cx, $cy, $false, $false)
+        $dx = [Math]::Abs([int]$pos[0] - $cx)
+        $dy = [Math]::Abs([int]$pos[1] - $cy)
+        Write-Info ("  Clicked element '{0}' (attempt={1}) rect=({2},{3},{4}x{5}) target=({6},{7}) cursor=({8},{9})" -f `
+            $aid, $clickAttempt, [int][Math]::Round($rect.Left), [int][Math]::Round($rect.Top), `
+            [int][Math]::Round($rect.Width), [int][Math]::Round($rect.Height), $cx, $cy, $pos[0], $pos[1])
+        if ($dx -le 4 -and $dy -le 4) {
+            break
+        }
+        Write-Info "  WARNING: cursor drifted by (${dx}px, ${dy}px) before click; retrying pin & click..."
+        Start-Sleep -Milliseconds 60
+    }
 }
 
 function Get-UiaCardItemStatus {
@@ -1666,6 +1717,9 @@ if (-not $IsInteractiveDesktop -and -not $NonInteractiveSmokeOnly.IsPresent) {
 
 $IsNonInteractiveRun = $NonInteractiveSmokeOnly.IsPresent
 $NonInteractiveSkipReason = if ($IsInteractiveDesktop) { "NonInteractiveSmokeOnly requested" } else { "non-input desktop" }
+if (-not $IsNonInteractiveRun) {
+    Write-Host "[E2E] Interactive desktop E2E active: please keep mouse and keyboard still for ~45s while automated input runs." -ForegroundColor Yellow
+}
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path
 $WindowsNativeRoot = Join-Path $RepoRoot "windows-native"
@@ -1763,8 +1817,8 @@ try {
         $mwRect = $MainWindow.Current.BoundingRectangle
         Write-Info "PressInsert MainWindow ready: PID=$($AppProc.Id) HWND=0x$($MainHwnd.ToInt64().ToString('X')) $mwDpiInfo Rect=($([int][Math]::Round($mwRect.Left)),$([int][Math]::Round($mwRect.Top)),$([int][Math]::Round($mwRect.Width))x$([int][Math]::Round($mwRect.Height)))"
 
-        # Smoke-verify key MainWindow controls
-        foreach ($aid in @("QuickSettingsBar", "LibraryManagementBar", "SearchBar", "CreateLibraryButton", "CreateContentButton", "ThemeCycleButton")) {
+        # Smoke-verify key MainWindow & Tactile Deck controls
+        foreach ($aid in @("QuickSettingsBar", "LayoutModeToggleButton", "QuickInsertTriggerButton", "ClipboardMonitorStatusButton", "QuickSettingsToggleButton", "LibraryManagementBar", "SearchBar", "CreateLibraryButton", "CreateContentButton", "ThemeCycleButton", "BottomStatusBar")) {
             $el = Find-UiaDescendant -Root $MainWindow -AutomationId $aid -TimeoutMs 5000
             Assert-True ($null -ne $el) "Required MainWindow element '$aid' missing"
         }
@@ -1841,6 +1895,60 @@ try {
     }
 
     if ($IsNonInteractiveRun) {
+        Invoke-Step "Step 2B: Tactile Deck cross-process UIA verification (Layout Toggle, Utility Drawer, Inline Alias, QuickInsert Preview)" {
+            # 1) Verify LayoutModeToggleButton switches Single-Column -> Two-Pane Split -> Single-Column
+            $layoutBtn = Find-UiaDescendant -Root $MainWindow -AutomationId "LayoutModeToggleButton" -TimeoutMs 5000
+            $libRectSingle = (Find-UiaDescendant -Root $MainWindow -AutomationId "LibraryManagementBar" -TimeoutMs 5000).Current.BoundingRectangle
+            Assert-True ($libRectSingle.Width -gt $libRectSingle.Height) "Expected horizontal LibraryManagementBar in default Single-Column mode (rect=$libRectSingle)"
+            Invoke-UiaElement -Element $layoutBtn
+            Start-Sleep -Milliseconds 250
+            $libRectSplit = (Find-UiaDescendant -Root $MainWindow -AutomationId "LibraryManagementBar" -TimeoutMs 5000).Current.BoundingRectangle
+            Assert-True ($libRectSplit.Height -gt $libRectSplit.Width) "Expected vertical LibraryManagementBar rail in Two-Pane Split mode (rect=$libRectSplit)"
+            Invoke-UiaElement -Element $layoutBtn
+            Start-Sleep -Milliseconds 250
+            $libRectRestored = (Find-UiaDescendant -Root $MainWindow -AutomationId "LibraryManagementBar" -TimeoutMs 5000).Current.BoundingRectangle
+            Assert-True ($libRectRestored.Width -gt $libRectRestored.Height) "Expected horizontal LibraryManagementBar restored after second toggle (rect=$libRectRestored)"
+            Write-Info ("  Verified LayoutModeToggleButton: single=({0}x{1}) -> split=({2}x{3}) -> single=({4}x{5})" -f `
+                [int]$libRectSingle.Width, [int]$libRectSingle.Height, [int]$libRectSplit.Width, [int]$libRectSplit.Height, [int]$libRectRestored.Width, [int]$libRectRestored.Height)
+
+            # 2) Verify Utility Drawer exposes SkinCycleButton & LanguageToggleButton
+            $drawerBtn = Find-UiaDescendant -Root $MainWindow -AutomationId "QuickSettingsToggleButton" -TimeoutMs 5000
+            Invoke-UiaElement -Element $drawerBtn
+            Start-Sleep -Milliseconds 250
+            $skinBtn = Find-UiaDescendant -Root $MainWindow -AutomationId "SkinCycleButton" -TimeoutMs 5000
+            $langBtn = Find-UiaDescendant -Root $MainWindow -AutomationId "LanguageToggleButton" -TimeoutMs 5000
+            Assert-True ($null -ne $skinBtn -and $null -ne $langBtn) "Utility drawer missing SkinCycleButton or LanguageToggleButton"
+            Write-Info ("  Verified Utility Drawer controls: Skin='{0}' Lang='{1}'" -f $skinBtn.Current.Name, $langBtn.Current.Name)
+            Invoke-UiaElement -Element $drawerBtn
+            Start-Sleep -Milliseconds 150
+
+            # 3) Verify Inline Alias button opens InlineAliasInput cross-process and preserves value on focus loss
+            $card1 = Find-UiaDescendant -Root $MainWindow -AutomationId "ContentCard_$IntroId" -TimeoutMs 5000
+            $editAliasBtn = Find-UiaDescendant -Root $card1 -AutomationId "EditAliasButton" -TimeoutMs 5000
+            Assert-True ([string]$editAliasBtn.Current.Name -match "intro_a") "Expected EditAliasButton on ContentCard_1 to display intro_a (got '$($editAliasBtn.Current.Name)')"
+            Invoke-UiaElement -Element $editAliasBtn
+            Start-Sleep -Milliseconds 200
+            $inlineAliasInput = Find-UiaDescendant -Root $card1 -AutomationId "InlineAliasInput" -TimeoutMs 5000
+            $valPatObj = $null
+            Assert-True ($inlineAliasInput.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$valPatObj)) "InlineAliasInput missing ValuePattern"
+            $aliasVal = ([System.Windows.Automation.ValuePattern]$valPatObj).Current.Value
+            Assert-EqualExact -Actual $aliasVal -Expected "intro_a" -Context "InlineAliasInput prefilled value"
+            Write-Info "  Verified inline alias editor opens via UIA (value='intro_a')"
+
+            # 4) Verify QuickInsertTriggerButton exposes InputIndicatorOverlay, InputIndicatorExpression & InputIndicatorPreview cross-process
+            $qiTriggerBtn = Find-UiaDescendant -Root $MainWindow -AutomationId "QuickInsertTriggerButton" -TimeoutMs 5000
+            Invoke-UiaElement -Element $qiTriggerBtn
+            Start-Sleep -Milliseconds 300
+            $qiOverlay = Find-UiaDescendant -Root $MainWindow -AutomationId "InputIndicatorOverlay" -TimeoutMs 5000
+            $qiExpr = Find-UiaDescendant -Root $MainWindow -AutomationId "InputIndicatorExpression" -TimeoutMs 5000
+            $qiPreview = Find-UiaDescendant -Root $MainWindow -AutomationId "InputIndicatorPreview" -TimeoutMs 5000
+            Assert-True ($null -ne $qiOverlay -and $null -ne $qiExpr -and $null -ne $qiPreview) "QuickInsert overlay or UIA preview bridge missing cross-process"
+            $qiPreviewName = [string]$qiPreview.Current.Name
+            Assert-True (-not [string]::IsNullOrWhiteSpace($qiPreviewName)) "Cross-process InputIndicatorPreview.Current.Name is empty"
+            Assert-True (-not $qiPreview.Current.IsOffscreen) "Cross-process InputIndicatorPreview unexpectedly marked Offscreen"
+            Write-Info ("  Verified cross-process InputIndicatorPreview readable: [" + (Format-RedactedSummary -Value $qiPreviewName) + "] Offscreen=$($qiPreview.Current.IsOffscreen)")
+        }
+
         Skip-Step "Step 3: Ordered Multi-Select (Ctrl+Click Card 2 -> Card 1) + Enter into Target A" $NonInteractiveSkipReason
         Skip-Step "Step 4: Quick Insert combo (intro_a+pic_f), InputIndicatorPreview & Text+CF_HDROP paste" $NonInteractiveSkipReason
         Skip-Step "Step 5: Target B CF_HDROP rejection ([FILE_REJECTED]) + Missing File clean skip" $NonInteractiveSkipReason
@@ -1869,15 +1977,15 @@ try {
 
         # Click Card 2 first (#1), verify single selection via UIA ItemStatus before Ctrl+Clicking Card 1.
         $card2 = Find-UiaDescendant -Root $MainWindow -AutomationId "ContentCard_$UrlId"
-        Click-UiaCard -CardElement $card2 -ScrollContainer $contentList
+        Click-UiaCard -CardElement $card2 -ScrollContainer $contentList -MainWindow $MainWindow
         Wait-UiaCardSelectionStatuses -MainWindow $MainWindow -MainHwnd $MainHwnd `
             -ExpectedStatuses @{ $IntroId = ""; $UrlId = "selected"; $FileId = ""; $TemplateId = "" } `
             -Context "Step 3 after clicking Card 2 (site_u)" `
             -TimeoutMs 2500
 
-        # Re-query Card 1 fresh (in case Card 2 click scrolled ContentList), then Ctrl+Click Card 1 (#2).
+        # Re-query Card 1 fresh (in case Card 2 click scrolled ContentList or raised SelectionCommandDock), then Ctrl+Click Card 1 (#2).
         $card1 = Find-UiaDescendant -Root $MainWindow -AutomationId "ContentCard_$IntroId"
-        Click-UiaCard -CardElement $card1 -ScrollContainer $contentList -WithCtrl
+        Click-UiaCard -CardElement $card1 -ScrollContainer $contentList -MainWindow $MainWindow -WithCtrl
         Wait-UiaCardSelectionStatuses -MainWindow $MainWindow -MainHwnd $MainHwnd `
             -ExpectedStatuses @{ $IntroId = "#2"; $UrlId = "#1"; $FileId = ""; $TemplateId = "" } `
             -Context "Step 3 after Ctrl+Click Card 1 (intro_a) -> expected Card 2=#1, Card 1=#2" `

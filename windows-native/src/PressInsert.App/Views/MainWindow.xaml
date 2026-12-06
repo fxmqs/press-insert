@@ -250,19 +250,21 @@
 
                                     <!-- Inline 1-Click Alias Slot (Dymo Existing Alias | Dashed + Alias | Obsidian Inline Editor) -->
                                     <Grid Margin="0,0,6,0" VerticalAlignment="Center">
-                                        <Button Content="{Binding DirectTriggerSyntax}"
-                                                Visibility="{Binding ShowExistingAliasPill, Converter={StaticResource BoolToVis}}"
-                                                Style="{StaticResource DirectTriggerPillButtonStyle}"
-                                                ToolTip="{Binding DirectTriggerTooltip}"
-                                                Command="{Binding BeginEditRapidAliasCommand}"
-                                                automation:AutomationProperties.AutomationId="EditAliasButton" />
+                                        <infra:LiteralTextButton Content="{Binding DirectTriggerSyntax}"
+                                                                 Visibility="{Binding ShowExistingAliasPill, Converter={StaticResource BoolToVis}}"
+                                                                 Style="{StaticResource DirectTriggerPillButtonStyle}"
+                                                                 ToolTip="{Binding DirectTriggerTooltip}"
+                                                                 Command="{Binding BeginEditRapidAliasCommand}"
+                                                                 automation:AutomationProperties.AutomationId="EditAliasButton"
+                                                                 automation:AutomationProperties.Name="{Binding DirectTriggerSyntax}" />
 
                                         <Button Content="{DynamicResource Str.Card.AddAlias}"
                                                 Visibility="{Binding ShowAddAliasButton, Converter={StaticResource BoolToVis}}"
                                                 Style="{StaticResource AddAliasPillButtonStyle}"
                                                 ToolTip="{DynamicResource Str.Card.AddAliasTooltip}"
                                                 Command="{Binding BeginEditRapidAliasCommand}"
-                                                automation:AutomationProperties.AutomationId="AddAliasButton" />
+                                                automation:AutomationProperties.AutomationId="AddAliasButton"
+                                                automation:AutomationProperties.Name="{DynamicResource Str.Card.AddAlias}" />
 
                                         <Border Visibility="{Binding IsEditingRapidAlias, Converter={StaticResource BoolToVis}}"
                                                 Background="{DynamicResource OledBackgroundBrush}"
@@ -595,8 +597,8 @@
                                         </Grid>
 
                                         <Grid Margin="0,0,5,0" VerticalAlignment="Center">
-                                            <Button Content="{Binding DirectTriggerSyntax}" Visibility="{Binding ShowExistingAliasPill, Converter={StaticResource BoolToVis}}" Style="{StaticResource DirectTriggerPillButtonStyle}" Padding="6,1" FontSize="10" ToolTip="{Binding DirectTriggerTooltip}" Command="{Binding BeginEditRapidAliasCommand}" automation:AutomationProperties.AutomationId="EditAliasButton" />
-                                            <Button Content="{DynamicResource Str.Card.AddAlias}" Visibility="{Binding ShowAddAliasButton, Converter={StaticResource BoolToVis}}" Style="{StaticResource AddAliasPillButtonStyle}" Padding="6,1" FontSize="10" ToolTip="{DynamicResource Str.Card.AddAliasTooltip}" Command="{Binding BeginEditRapidAliasCommand}" automation:AutomationProperties.AutomationId="AddAliasButton" />
+                                            <infra:LiteralTextButton Content="{Binding DirectTriggerSyntax}" Visibility="{Binding ShowExistingAliasPill, Converter={StaticResource BoolToVis}}" Style="{StaticResource DirectTriggerPillButtonStyle}" Padding="6,1" FontSize="10" ToolTip="{Binding DirectTriggerTooltip}" Command="{Binding BeginEditRapidAliasCommand}" automation:AutomationProperties.AutomationId="EditAliasButton" automation:AutomationProperties.Name="{Binding DirectTriggerSyntax}" />
+                                            <Button Content="{DynamicResource Str.Card.AddAlias}" Visibility="{Binding ShowAddAliasButton, Converter={StaticResource BoolToVis}}" Style="{StaticResource AddAliasPillButtonStyle}" Padding="6,1" FontSize="10" ToolTip="{DynamicResource Str.Card.AddAliasTooltip}" Command="{Binding BeginEditRapidAliasCommand}" automation:AutomationProperties.AutomationId="AddAliasButton" automation:AutomationProperties.Name="{DynamicResource Str.Card.AddAlias}" />
                                             <Border Visibility="{Binding IsEditingRapidAlias, Converter={StaticResource BoolToVis}}" Background="{DynamicResource OledBackgroundBrush}" BorderBrush="{DynamicResource AccentSecondaryBrush}" BorderThickness="1.5" CornerRadius="4" Padding="5,0.5,3,0.5">
                                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                     <TextBlock Text="--" FontFamily="{StaticResource MonoFontFamily}" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource OledAmberLedBrush}" VerticalAlignment="Center" Margin="0,0,2,0" />
@@ -750,8 +752,8 @@
                                 <TextBox Text="{Binding EditingRapidIdText, UpdateSourceTrigger=PropertyChanged}" Visibility="{Binding IsEditingRapidId, Converter={StaticResource BoolToVis}}" Width="46" Height="20" FontFamily="{StaticResource MonoFontFamily}" FontSize="10.5" Padding="4,1" InputMethod.IsInputMethodEnabled="False" InputMethod.PreferredImeState="Off" Style="{StaticResource SurfaceTextBoxStyle}" IsVisibleChanged="OnInlineRapidIdVisibleChanged" KeyDown="OnInlineRapidIdKeyDown" LostFocus="OnInlineRapidIdLostFocus" />
                             </Grid>
                             <Grid Margin="0,0,0,2" VerticalAlignment="Center">
-                                <Button Content="{Binding DirectTriggerSyntax}" Visibility="{Binding ShowExistingAliasPill, Converter={StaticResource BoolToVis}}" Style="{StaticResource DirectTriggerPillButtonStyle}" Padding="6,1" FontSize="10" ToolTip="{Binding DirectTriggerTooltip}" Command="{Binding BeginEditRapidAliasCommand}" automation:AutomationProperties.AutomationId="EditAliasButton" />
-                                <Button Content="{DynamicResource Str.Card.AddAlias}" Visibility="{Binding ShowAddAliasButton, Converter={StaticResource BoolToVis}}" Style="{StaticResource AddAliasPillButtonStyle}" Padding="6,1" FontSize="10" ToolTip="{DynamicResource Str.Card.AddAliasTooltip}" Command="{Binding BeginEditRapidAliasCommand}" automation:AutomationProperties.AutomationId="AddAliasButton" />
+                                <infra:LiteralTextButton Content="{Binding DirectTriggerSyntax}" Visibility="{Binding ShowExistingAliasPill, Converter={StaticResource BoolToVis}}" Style="{StaticResource DirectTriggerPillButtonStyle}" Padding="6,1" FontSize="10" ToolTip="{Binding DirectTriggerTooltip}" Command="{Binding BeginEditRapidAliasCommand}" automation:AutomationProperties.AutomationId="EditAliasButton" automation:AutomationProperties.Name="{Binding DirectTriggerSyntax}" />
+                                <Button Content="{DynamicResource Str.Card.AddAlias}" Visibility="{Binding ShowAddAliasButton, Converter={StaticResource BoolToVis}}" Style="{StaticResource AddAliasPillButtonStyle}" Padding="6,1" FontSize="10" ToolTip="{DynamicResource Str.Card.AddAliasTooltip}" Command="{Binding BeginEditRapidAliasCommand}" automation:AutomationProperties.AutomationId="AddAliasButton" automation:AutomationProperties.Name="{DynamicResource Str.Card.AddAlias}" />
                                 <Border Visibility="{Binding IsEditingRapidAlias, Converter={StaticResource BoolToVis}}" Background="{DynamicResource OledBackgroundBrush}" BorderBrush="{DynamicResource AccentSecondaryBrush}" BorderThickness="1.5" CornerRadius="5" Padding="5,0.5,3,0.5">
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <TextBlock Text="--" FontFamily="{StaticResource MonoFontFamily}" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource OledAmberLedBrush}" VerticalAlignment="Center" Margin="0,0,2,0" />
@@ -2082,7 +2084,8 @@
                                     Margin="10,0,0,0"
                                     VerticalAlignment="Center"
                                     Click="OnQuickInsertLaunchClick"
-                                    automation:AutomationProperties.AutomationId="QuickInsertLaunchButton">
+                                    automation:AutomationProperties.AutomationId="QuickInsertLaunchButton"
+                                    automation:AutomationProperties.Name="{DynamicResource Str.QuickInsert.Launch}">
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Text="&#xE945;" FontFamily="Segoe MDL2 Assets" FontSize="11" VerticalAlignment="Center" Margin="0,0,5,0" />
                                     <TextBlock Text="{DynamicResource Str.QuickInsert.Launch}" VerticalAlignment="Center" />

@@ -1,3 +1,4 @@
+using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 
@@ -26,5 +27,28 @@ public sealed class AutomationGroupControl : ContentControl
         protected override bool IsControlElementCore() => true;
 
         protected override bool IsContentElementCore() => true;
+    }
+}
+
+/// <summary>
+/// <see cref="Button"/> subclass whose UIA <see cref="ButtonAutomationPeer"/> exposes its literal text
+/// (including underscores such as <c>--intro_a</c>) without WPF stripping <c>_</c> as an access-key mnemonic.
+/// </summary>
+public sealed class LiteralTextButton : Button
+{
+    protected override AutomationPeer OnCreateAutomationPeer() =>
+        new LiteralTextButtonPeer(this);
+
+    private sealed class LiteralTextButtonPeer(LiteralTextButton owner) : ButtonAutomationPeer(owner)
+    {
+        protected override string GetNameCore()
+        {
+            var explicitName = AutomationProperties.GetName(Owner);
+            if (!string.IsNullOrEmpty(explicitName))
+            {
+                return explicitName;
+            }
+            return ((Button)Owner).Content?.ToString() ?? base.GetNameCore();
+        }
     }
 }
