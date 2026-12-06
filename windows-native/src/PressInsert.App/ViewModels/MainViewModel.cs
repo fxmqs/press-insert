@@ -13,6 +13,8 @@ using AppThemeMode = PressInsert.Core.Contracts.ThemeMode;
 
 namespace PressInsert.App.ViewModels;
 
+public sealed record SelectionPinChip(string Label, bool ShowArrow);
+
 public sealed class MainViewModel : ObservableObject, IDisposable
 {
     private readonly IAppServices _services;
@@ -35,6 +37,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private ContentCardViewModel? _focusedCard;
     private bool _isSwapMode;
     private string _swapBannerText = string.Empty;
+    private bool _isFileDragOver;
+    private AppLayoutMode _layoutMode = AppLayoutMode.SingleColumn;
+    private double _windowWidth = 800.0;
+    private double _selectionDockHeight;
+    private bool _isUtilityDrawerExpanded;
 
     // Search & filter state
     private string _searchQuery = string.Empty;
@@ -70,6 +77,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _settings = _services.Database.LoadSettingsSnapshot();
         _sortMode = _settings.ContentSortMode;
         _sortDirection = _settings.ContentSortDirection;
+        _layoutMode = AppLayoutModeExtensions.ParseSetting(_services.Database.GetSetting(AppLayoutModeExtensions.SettingKey));
 
         QuickInsert = new QuickInsertViewModel(
             _services.Database,
@@ -79,11 +87,17 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         SyncQuickInsertFormatting();
 
         _loc.LocaleChanged += OnLocaleChanged;
-        _themeManager.EffectiveThemeChanged += (_, _) => RaiseQuickSettingsLabels();
+        _themeManager.EffectiveThemeChanged += OnEffectiveThemeChanged;
+        _themeManager.EffectiveSkinChanged += OnEffectiveSkinChanged;
 
         // Commands
         ToggleQuickSettingsBarCommand = new RelayCommand(ToggleQuickSettingsBar);
+        ToggleLayoutModeCommand = new RelayCommand(ToggleLayoutMode);
+        SetSingleColumnLayoutCommand = new RelayCommand(() => LayoutMode = AppLayoutMode.SingleColumn);
+        SetTwoPaneSplitLayoutCommand = new RelayCommand(() => LayoutMode = AppLayoutMode.TwoPaneSplit);
+        OpenQuickInsertCommand = new RelayCommand(() => QuickInsert.OpenEmpty());
         CycleThemeCommand = new RelayCommand(CycleTheme);
+        CycleSkinCommand = new RelayCommand(CycleSkin);
         ToggleLanguageCommand = new RelayCommand(ToggleLanguage);
         CycleWindowModeCommand = new RelayCommand(CycleWindowBehavior);
         ToggleSoundCommand = new RelayCommand(ToggleSound);
@@ -94,9 +108,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         CancelSwapModeCommand = new RelayCommand(CancelSwapMode);
         ReloadCommand = new RelayCommand(ReloadAll);
         ToggleSelectAllCommand = new RelayCommand(ToggleSelectAll);
+        ClearSelectionCommand = new RelayCommand(ClearSelection);
         EnterSwapModeCommand = new RelayCommand(() => ToggleSwapMode());
         ToggleStarSelectedCommand = new RelayCommand(ToggleStarSelected);
         DuplicateSelectedCommand = new RelayCommand(DuplicateSelected);
+        CopySelectedCommand = new RelayCommand(CopySelectedToClipboard);
+        ToggleClipboardMonitoringCommand = new RelayCommand(ToggleClipboardMonitoring);
         InsertSelectedCommand = new AsyncRelayCommand(InsertSelectedAsync);
     }
 
@@ -184,6 +201,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public ObservableCollection<ContentCardViewModel> SearchResultsList { get; } = [];
     public ObservableCollection<string> AvailableTags { get; } = [];
     public ObservableCollection<ToastItemViewModel> Toasts { get; } = [];
+    public ObservableCollection<SelectionPinChip> SelectedPinChips { get; } = [];
 
     public QuickInsertViewModel QuickInsert { get; }
     public AppSettingsSnapshot Settings => _settings;
@@ -198,7 +216,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     // Commands
     public RelayCommand ToggleQuickSettingsBarCommand { get; }
+    public RelayCommand ToggleLayoutModeCommand { get; }
+    public RelayCommand SetSingleColumnLayoutCommand { get; }
+    public RelayCommand SetTwoPaneSplitLayoutCommand { get; }
+    public RelayCommand OpenQuickInsertCommand { get; }
     public RelayCommand CycleThemeCommand { get; }
+    public RelayCommand CycleSkinCommand { get; }
     public RelayCommand ToggleLanguageCommand { get; }
     public RelayCommand CycleWindowModeCommand { get; }
     public RelayCommand ToggleSoundCommand { get; }
@@ -209,9 +232,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public RelayCommand CancelSwapModeCommand { get; }
     public RelayCommand ReloadCommand { get; }
     public RelayCommand ToggleSelectAllCommand { get; }
+    public RelayCommand ClearSelectionCommand { get; }
     public RelayCommand EnterSwapModeCommand { get; }
     public RelayCommand ToggleStarSelectedCommand { get; }
     public RelayCommand DuplicateSelectedCommand { get; }
+    public RelayCommand CopySelectedCommand { get; }
+    public RelayCommand ToggleClipboardMonitoringCommand { get; }
     public AsyncRelayCommand InsertSelectedCommand { get; }
 
     // Quick settings properties
@@ -229,13 +255,160 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public bool IsContentTooltipEnabled => _settings.ContentItemTooltipEnabled;
     public bool IsSoundEnabled => _settings.SoundEnabled;
     public bool AutoAppendSeparator => _settings.AutoAppendMultiTokenSpace;
+    public bool IsClipboardMonitoringEnabled => _settings.ClipboardMonitoringEnabled;
     public WindowBehavior CurrentWindowBehavior => _settings.WindowBehavior;
+
+    public string ClipboardMonitorStatusText => _settings.ClipboardMonitoringEnabled
+        ? _loc.Get("Str.Status.ClipboardOn")
+        : _loc.Get("Str.Status.ClipboardOff");
+
+    public string ActiveItemCountText => _loc.Format("Str.Status.ItemCount", ActiveVisibleList.Count);
+
+    public bool IsFileDragOver
+    {
+        get => _isFileDragOver;
+        set
+        {
+            if (SetProperty(ref _isFileDragOver, value))
+            {
+                OnPropertyChanged(nameof(DropTargetLibraryTitle));
+            }
+        }
+    }
+
+    public string DropTargetLibraryTitle => _loc.Format("Str.Drop.Title", SelectedLibrary?.DisplayName ?? string.Empty);
+
+    public bool IsSelectionDockVisible => SelectedCount >= 1 && !IsSwapMode;
+
+    public string SelectionDockSummaryText
+    {
+        get
+        {
+            if (SelectedCount <= 1)
+            {
+                return _loc.Get("Str.Dock.SelectedSingle");
+            }
+
+            var previewCount = Math.Min(SelectedCount, 3);
+            var chain = string.Join(" → ", Enumerable.Range(1, previewCount).Select(n => $"#{n}"));
+            if (SelectedCount > 3)
+            {
+                chain += " → …";
+            }
+            return _loc.Format("Str.Dock.SelectedMulti", SelectedCount, chain);
+        }
+    }
+
+    public string DockInsertButtonText => SelectedCount <= 1
+        ? _loc.Get("Str.Dock.InsertSingle")
+        : _loc.Get("Str.Dock.InsertOrdered");
+
+    public AppLayoutMode LayoutMode
+    {
+        get => _layoutMode;
+        set
+        {
+            if (SetProperty(ref _layoutMode, value))
+            {
+                try
+                {
+                    _services.Database.SetSetting(AppLayoutModeExtensions.SettingKey, value.ToSettingValue());
+                }
+                catch (Exception ex)
+                {
+                    _logger.Warn("Settings", $"Failed to persist ui_layout_mode setting ({ex.GetType().Name}).");
+                }
+                OnPropertyChanged(nameof(IsSingleColumnMode));
+                OnPropertyChanged(nameof(IsSplitSidebarActive));
+                OnPropertyChanged(nameof(IsUtilityDrawerVisible));
+                OnPropertyChanged(nameof(WorkspaceWidth));
+                OnPropertyChanged(nameof(IsNarrowWorkspace));
+                OnPropertyChanged(nameof(UseTwoColumnBento));
+                OnPropertyChanged(nameof(ContentListPadding));
+            }
+        }
+    }
+
+    public bool IsSingleColumnMode => _layoutMode == AppLayoutMode.SingleColumn;
+    public bool IsSplitSidebarActive => _layoutMode == AppLayoutMode.TwoPaneSplit;
+
+    public double WorkspaceWidth => IsSplitSidebarActive
+        ? Math.Max(0, _windowWidth - (IsCompactWindow ? 176.0 : 214.0))
+        : _windowWidth;
+
+    public bool IsCompactWindow => _windowWidth < 680.0;
+    public bool IsNarrowWorkspace => WorkspaceWidth < 460.0;
+    public bool UseTwoColumnBento => CurrentSkin == AppSkin.Gestalt && WorkspaceWidth >= 600.0;
+
+    public Thickness ContentListPadding
+    {
+        get
+        {
+            var left = CurrentSkin == AppSkin.Gestalt ? 10.0 : 14.0;
+            var dockReserved = _selectionDockHeight > 0
+                ? Math.Ceiling(_selectionDockHeight) + 28.0
+                : 96.0;
+            var bottom = IsSelectionDockVisible ? Math.Max(78.0, dockReserved) : 78.0;
+            return new Thickness(left, 8.0, 6.0, bottom);
+        }
+    }
+
+    public void UpdateWindowWidth(double width)
+    {
+        if (width <= 0 || Math.Abs(_windowWidth - width) < 0.5) return;
+        _windowWidth = width;
+        OnPropertyChanged(nameof(IsCompactWindow));
+        OnPropertyChanged(nameof(WorkspaceWidth));
+        OnPropertyChanged(nameof(IsNarrowWorkspace));
+        OnPropertyChanged(nameof(UseTwoColumnBento));
+    }
+
+    public void UpdateSelectionDockHeight(double height)
+    {
+        if (height < 0 || Math.Abs(_selectionDockHeight - height) < 0.5) return;
+        _selectionDockHeight = height;
+        OnPropertyChanged(nameof(ContentListPadding));
+    }
+
+    public bool IsUtilityDrawerExpanded
+    {
+        get => _isUtilityDrawerExpanded;
+        set
+        {
+            if (SetProperty(ref _isUtilityDrawerExpanded, value))
+            {
+                OnPropertyChanged(nameof(IsUtilityDrawerVisible));
+            }
+        }
+    }
+
+    public bool IsUtilityDrawerVisible => IsSplitSidebarActive || IsUtilityDrawerExpanded;
+
+    public string OledSyncStatusText => _settings.ClipboardMonitoringEnabled ? "SYNC:ON" : "SYNC:OFF";
+
+    public string SoundIconGlyph => _settings.SoundEnabled ? "\uE767" : "\uE74F";
+
+    public string ThemeShortButtonText => _themeManager.CurrentMode switch
+    {
+        AppThemeMode.Light => _loc.Get("Str.Theme.ShortLight"),
+        AppThemeMode.Dark => _loc.Get("Str.Theme.ShortDark"),
+        _ => _loc.Get("Str.Theme.ShortSystem"),
+    };
 
     public string ThemeButtonText => _themeManager.CurrentMode switch
     {
         AppThemeMode.Light => _loc.Get("Str.QuickSettings.Theme.Light"),
         AppThemeMode.Dark => _loc.Get("Str.QuickSettings.Theme.Dark"),
         _ => _loc.Get("Str.QuickSettings.Theme.System"),
+    };
+
+    public AppSkin CurrentSkin => _themeManager.CurrentSkin;
+
+    public string SkinButtonText => _themeManager.CurrentSkin switch
+    {
+        AppSkin.Juice1 => _loc.Get("Str.QuickSettings.Skin.Juice1"),
+        AppSkin.Gestalt => _loc.Get("Str.QuickSettings.Skin.Gestalt"),
+        _ => _loc.Get("Str.QuickSettings.Skin.Original"),
     };
 
     public string LanguageButtonText => _loc.Get("Str.QuickSettings.Language");
@@ -273,6 +446,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             {
                 OnPropertyChanged(nameof(CanRenameOrDeleteSelectedLibrary));
                 OnPropertyChanged(nameof(HasSelectedLibrary));
+                OnPropertyChanged(nameof(DropTargetLibraryTitle));
             }
         }
     }
@@ -294,6 +468,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             if (SetProperty(ref _isSwapMode, value))
             {
                 UpdateSwapVisuals();
+                OnPropertyChanged(nameof(IsSelectionDockVisible));
+                OnPropertyChanged(nameof(ContentListPadding));
             }
         }
     }
@@ -435,6 +611,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsContentTooltipEnabled));
         OnPropertyChanged(nameof(IsSoundEnabled));
         OnPropertyChanged(nameof(AutoAppendSeparator));
+        OnPropertyChanged(nameof(IsClipboardMonitoringEnabled));
+        OnPropertyChanged(nameof(ClipboardMonitorStatusText));
         OnPropertyChanged(nameof(CurrentWindowBehavior));
         OnPropertyChanged(nameof(SortMode));
         OnPropertyChanged(nameof(SortDirection));
@@ -682,6 +860,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             {
                 item.IsEditingRapidId = false;
             }
+            if (item.IsEditingRapidAlias)
+            {
+                item.EditingRapidAliasText = item.RapidAlias ?? string.Empty;
+                item.IsEditingRapidAlias = false;
+            }
         }
         card.EditingRapidIdText = card.RapidId.ToString();
         card.IsEditingRapidId = true;
@@ -719,6 +902,93 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     {
         card.EditingRapidIdText = card.RapidId.ToString();
         card.IsEditingRapidId = false;
+    }
+
+    public void BeginInlineEditRapidAlias(ContentCardViewModel card)
+    {
+        foreach (var item in ActiveVisibleList)
+        {
+            if (item.IsEditingRapidId)
+            {
+                item.EditingRapidIdText = item.RapidId.ToString();
+                item.IsEditingRapidId = false;
+            }
+            if (item != card && item.IsEditingRapidAlias)
+            {
+                item.EditingRapidAliasText = item.RapidAlias ?? string.Empty;
+                item.IsEditingRapidAlias = false;
+            }
+        }
+        card.EditingRapidAliasText = card.RapidAlias ?? string.Empty;
+        card.IsEditingRapidAlias = true;
+    }
+
+    public bool CommitInlineRapidAliasEdit(ContentCardViewModel card, string? rawAlias)
+    {
+        card.IsEditingRapidAlias = false;
+
+        var trimmed = string.IsNullOrWhiteSpace(rawAlias) ? null : rawAlias.Trim();
+        if (string.Equals(trimmed, card.RapidAlias, StringComparison.Ordinal))
+        {
+            card.EditingRapidAliasText = card.RapidAlias ?? string.Empty;
+            return true;
+        }
+
+        if (trimmed is not null && !_services.ExpressionParser.IsValidRapidAlias(trimmed, out _))
+        {
+            card.EditingRapidAliasText = card.RapidAlias ?? string.Empty;
+            ShowToast(FormatLocalizedAliasError(trimmed), ToastSeverity.Error);
+            return false;
+        }
+
+        try
+        {
+            _services.Database.UpdateContentRapidAlias(card.Id, trimmed);
+            RefreshActiveList();
+            if (trimmed is null)
+            {
+                ShowToast(_loc.Get("Str.Toast.AliasCleared"), ToastSeverity.Info);
+            }
+            else
+            {
+                ShowToast(_loc.Format("Str.Toast.AliasSaved", trimmed), ToastSeverity.Success);
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            card.EditingRapidAliasText = card.RapidAlias ?? string.Empty;
+            var isDuplicate = ex.Message.Contains("unique", StringComparison.OrdinalIgnoreCase) ||
+                              ex.Message.Contains("already", StringComparison.OrdinalIgnoreCase) ||
+                              ex.Message.Contains("duplicate", StringComparison.OrdinalIgnoreCase) ||
+                              ex.Message.Contains("exists", StringComparison.OrdinalIgnoreCase);
+            var msg = isDuplicate && trimmed is not null
+                ? _loc.Format("Str.Toast.AliasDuplicate", trimmed)
+                : ex.Message;
+            ShowToast(msg, ToastSeverity.Error);
+            return false;
+        }
+    }
+
+    public void CancelInlineEditRapidAlias(ContentCardViewModel card)
+    {
+        card.EditingRapidAliasText = card.RapidAlias ?? string.Empty;
+        card.IsEditingRapidAlias = false;
+    }
+
+    private string FormatLocalizedAliasError(string invalidAlias)
+    {
+        if (invalidAlias.Length > PressInsertConstants.MaxRapidAliasLength)
+        {
+            return _loc.Format("Str.Toast.AliasTooLong", PressInsertConstants.MaxRapidAliasLength);
+        }
+
+        if (invalidAlias.Length > 0 && invalidAlias.All(char.IsAsciiDigit))
+        {
+            return _loc.Get("Str.Toast.AliasNumericOnly");
+        }
+
+        return _loc.Get("Str.Toast.AliasInvalidChars");
     }
 
     public void HandleCardClick(ContentCardViewModel card, bool isCtrl, bool isShift)
@@ -1023,6 +1293,141 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
     }
 
+    public void CopySelectedToClipboard()
+    {
+        var selected = GetSelectedCards();
+        if (selected.Count == 0) return;
+
+        if (selected.Count == 1)
+        {
+            CopyCardToClipboard(selected[0]);
+            return;
+        }
+
+        using var pause = _services.ClipboardMonitor.PauseMonitoring();
+        var sep = _settings.AutoAppendMultiTokenSpace ? _settings.MultiTokenSeparator : string.Empty;
+        var textParts = selected.Select(c => c.ContentType switch
+        {
+            ContentType.Url => c.Record.UrlValue ?? string.Empty,
+            ContentType.File => c.Record.FilePath ?? string.Empty,
+            _ => c.Record.TextValue ?? string.Empty,
+        }).Where(s => !string.IsNullOrEmpty(s)).ToList();
+
+        var joined = string.Join(sep, textParts);
+        var ok = _services.ClipboardEngine.SetText(joined);
+        if (ok)
+        {
+            _sound.PlaySuccess();
+            ShowToast(_loc.Get("Str.Toast.Copied"), ToastSeverity.Success);
+        }
+        else
+        {
+            _sound.PlayCancel();
+            ShowToast("Failed to copy to clipboard.", ToastSeverity.Error);
+        }
+    }
+
+    public void CopyDirectTrigger(ContentCardViewModel card)
+    {
+        var trigger = card.DirectTriggerSyntax;
+        using var pause = _services.ClipboardMonitor.PauseMonitoring();
+        if (_services.ClipboardEngine.SetText(trigger))
+        {
+            _sound.PlaySuccess();
+            ShowToast(_loc.Format("Str.Toast.TriggerCopied", trigger), ToastSeverity.Success);
+        }
+        else
+        {
+            _sound.PlayCancel();
+            ShowToast("Failed to copy trigger to clipboard.", ToastSeverity.Error);
+        }
+    }
+
+    public bool SelectFirstVisibleCard()
+    {
+        var visible = ActiveVisibleList;
+        if (visible.Count == 0) return false;
+
+        var first = visible[0];
+        _orderedSelectionIds.Clear();
+        _orderedSelectionIds.Add(first.Id);
+        _selectionAnchorId = first.Id;
+        FocusedCard = first;
+        SyncSelectionBadges();
+        return true;
+    }
+
+    public int ImportDroppedFiles(IReadOnlyList<string> filePaths)
+    {
+        if (SelectedLibrary is null || filePaths is null || filePaths.Count == 0) return 0;
+
+        var addedIds = new List<long>();
+        foreach (var raw in filePaths)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            var path = raw.Trim();
+            if (!File.Exists(path)) continue;
+
+            try
+            {
+                var created = _services.Database.CreateContent(new CreateContentRequest(
+                    LibraryId: SelectedLibrary.Id,
+                    ContentType: ContentType.File,
+                    FilePath: path));
+                _thumbnailLoader.Invalidate(created.FilePath);
+                addedIds.Add(created.Id);
+            }
+            catch (Exception ex)
+            {
+                _logger.Warn("Drop", $"Failed to import dropped file ({ex.GetType().Name}).");
+            }
+        }
+
+        if (addedIds.Count == 0) return 0;
+
+        var targetLibName = SelectedLibrary.DisplayName;
+        ReloadLibrariesAndContents(SelectedLibrary.Id);
+
+        _orderedSelectionIds.Clear();
+        foreach (var id in addedIds)
+        {
+            if (ActiveVisibleList.Any(c => c.Id == id))
+            {
+                _orderedSelectionIds.Add(id);
+            }
+        }
+        if (_orderedSelectionIds.Count > 0)
+        {
+            _selectionAnchorId = _orderedSelectionIds[0];
+            FocusedCard = ActiveVisibleList.FirstOrDefault(c => c.Id == _orderedSelectionIds[0]);
+            SyncSelectionBadges();
+        }
+
+        _sound.PlaySuccess();
+        ShowToast(_loc.Format("Str.Toast.FilesDropped", addedIds.Count, targetLibName), ToastSeverity.Success);
+        return addedIds.Count;
+    }
+
+    private void ToggleClipboardMonitoring()
+    {
+        var next = !_settings.ClipboardMonitoringEnabled;
+        try
+        {
+            if (next) _services.ClipboardMonitor.Start();
+            else _services.ClipboardMonitor.Stop();
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn("Clipboard", $"Toggle clipboard monitor failed ({ex.GetType().Name}).");
+        }
+
+        UpdateSettings(_settings with { ClipboardMonitoringEnabled = next });
+        OnPropertyChanged(nameof(IsClipboardMonitoringEnabled));
+        OnPropertyChanged(nameof(ClipboardMonitorStatusText));
+        OnPropertyChanged(nameof(OledSyncStatusText));
+        ShowToast(ClipboardMonitorStatusText, ToastSeverity.Info);
+    }
+
     public IReadOnlyList<ContentCardViewModel> GetSelectedCards()
     {
         var byId = ActiveVisibleList.ToDictionary(c => c.Id);
@@ -1279,6 +1684,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         targetCollection.Clear();
 
         var hasStarred = starred.Count > 0;
+        var markedFirstStarred = false;
         var markedFirstUnstarred = false;
 
         foreach (var rec in ordered)
@@ -1290,8 +1696,19 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
             libLookup.TryGetValue(rec.LibraryId, out var libName);
             var vm = new ContentCardViewModel(rec, libName, vars, _thumbnailLoader);
+            vm.DirectTriggerTooltip = vm.HasRapidAlias
+                ? _loc.Format("Str.Card.EditAliasTooltip", vm.DirectTriggerSyntax)
+                : _loc.Get("Str.Card.AddAliasTooltip");
+            vm.BeginEditRapidAliasCommand = new RelayCommand(() => BeginInlineEditRapidAlias(vm));
+            vm.CommitEditRapidAliasCommand = new RelayCommand(() => CommitInlineRapidAliasEdit(vm, vm.EditingRapidAliasText));
+            vm.CancelEditRapidAliasCommand = new RelayCommand(() => CancelInlineEditRapidAlias(vm));
 
-            if (hasStarred && !rec.IsStarred && !markedFirstUnstarred)
+            if (rec.IsStarred && !markedFirstStarred)
+            {
+                vm.IsFirstStarred = true;
+                markedFirstStarred = true;
+            }
+            else if (hasStarred && !rec.IsStarred && !markedFirstUnstarred)
             {
                 vm.IsFirstUnstarred = true;
                 markedFirstUnstarred = true;
@@ -1308,6 +1725,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         OnPropertyChanged(nameof(IsSearchOrFilterActive));
         OnPropertyChanged(nameof(IsActiveListEmpty));
+        OnPropertyChanged(nameof(ActiveItemCountText));
     }
 
     private void RebuildAvailableTags(IReadOnlyList<ContentRecord> allContents)
@@ -1355,7 +1773,27 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 card.SelectionOrder = 0;
             }
         }
+        var cardLookup = ActiveVisibleList.ToDictionary(c => c.Id);
+        SelectedPinChips.Clear();
+        var visiblePins = Math.Min(_orderedSelectionIds.Count, 3);
+        for (var i = 0; i < visiblePins; i++)
+        {
+            if (cardLookup.TryGetValue(_orderedSelectionIds[i], out var selectedCard))
+            {
+                var hasNext = i < visiblePins - 1 || _orderedSelectionIds.Count > 3;
+                SelectedPinChips.Add(new SelectionPinChip($"#{i + 1} {selectedCard.ShortPinLabel}", hasNext));
+            }
+        }
+        if (_orderedSelectionIds.Count > 3)
+        {
+            SelectedPinChips.Add(new SelectionPinChip($"+{_orderedSelectionIds.Count - 3}", false));
+        }
+
         OnPropertyChanged(nameof(SelectedCount));
+        OnPropertyChanged(nameof(IsSelectionDockVisible));
+        OnPropertyChanged(nameof(SelectionDockSummaryText));
+        OnPropertyChanged(nameof(DockInsertButtonText));
+        OnPropertyChanged(nameof(ContentListPadding));
     }
 
     private void UpdateSwapVisuals()
@@ -1377,12 +1815,54 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         RefreshActiveList();
     }
 
-    private void ToggleQuickSettingsBar() => IsQuickSettingsBarVisible = !IsQuickSettingsBarVisible;
+    private void ToggleQuickSettingsBar() => IsUtilityDrawerExpanded = !IsUtilityDrawerExpanded;
+
+    private void ToggleLayoutMode() =>
+        LayoutMode = LayoutMode == AppLayoutMode.SingleColumn
+            ? AppLayoutMode.TwoPaneSplit
+            : AppLayoutMode.SingleColumn;
 
     private void CycleTheme()
     {
         var next = _themeManager.CycleTheme();
         UpdateSettings(_settings with { Theme = next });
+        foreach (var card in ActiveVisibleList)
+        {
+            card.DirectTriggerTooltip = card.HasRapidAlias
+                ? _loc.Format("Str.Card.EditAliasTooltip", card.DirectTriggerSyntax)
+                : _loc.Get("Str.Card.AddAliasTooltip");
+        }
+        OnPropertyChanged(nameof(ClipboardMonitorStatusText));
+        OnPropertyChanged(nameof(ActiveItemCountText));
+        OnPropertyChanged(nameof(DropTargetLibraryTitle));
+        OnPropertyChanged(nameof(SelectionDockSummaryText));
+        OnPropertyChanged(nameof(DockInsertButtonText));
+        RaiseQuickSettingsLabels();
+    }
+
+    private void CycleSkin()
+    {
+        var next = _themeManager.CycleSkin();
+        try
+        {
+            _services.Database.SetSetting(AppSkinExtensions.SettingKey, next.ToSettingValue());
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn("Settings", $"Failed to persist ui_skin setting ({ex.GetType().Name}).");
+        }
+        OnPropertyChanged(nameof(CurrentSkin));
+        foreach (var card in ActiveVisibleList)
+        {
+            card.DirectTriggerTooltip = card.HasRapidAlias
+                ? _loc.Format("Str.Card.EditAliasTooltip", card.DirectTriggerSyntax)
+                : _loc.Get("Str.Card.AddAliasTooltip");
+        }
+        OnPropertyChanged(nameof(ClipboardMonitorStatusText));
+        OnPropertyChanged(nameof(ActiveItemCountText));
+        OnPropertyChanged(nameof(DropTargetLibraryTitle));
+        OnPropertyChanged(nameof(SelectionDockSummaryText));
+        OnPropertyChanged(nameof(DockInsertButtonText));
         RaiseQuickSettingsLabels();
     }
 
@@ -1418,6 +1898,17 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _sound.IsEnabled = next;
         UpdateSettings(_settings with { SoundEnabled = next });
         OnPropertyChanged(nameof(IsSoundEnabled));
+        foreach (var card in ActiveVisibleList)
+        {
+            card.DirectTriggerTooltip = card.HasRapidAlias
+                ? _loc.Format("Str.Card.EditAliasTooltip", card.DirectTriggerSyntax)
+                : _loc.Get("Str.Card.AddAliasTooltip");
+        }
+        OnPropertyChanged(nameof(ClipboardMonitorStatusText));
+        OnPropertyChanged(nameof(ActiveItemCountText));
+        OnPropertyChanged(nameof(DropTargetLibraryTitle));
+        OnPropertyChanged(nameof(SelectionDockSummaryText));
+        OnPropertyChanged(nameof(DockInsertButtonText));
         RaiseQuickSettingsLabels();
     }
 
@@ -1427,6 +1918,17 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         UpdateSettings(_settings with { AutoAppendMultiTokenSpace = next });
         SyncQuickInsertFormatting();
         OnPropertyChanged(nameof(AutoAppendSeparator));
+        foreach (var card in ActiveVisibleList)
+        {
+            card.DirectTriggerTooltip = card.HasRapidAlias
+                ? _loc.Format("Str.Card.EditAliasTooltip", card.DirectTriggerSyntax)
+                : _loc.Get("Str.Card.AddAliasTooltip");
+        }
+        OnPropertyChanged(nameof(ClipboardMonitorStatusText));
+        OnPropertyChanged(nameof(ActiveItemCountText));
+        OnPropertyChanged(nameof(DropTargetLibraryTitle));
+        OnPropertyChanged(nameof(SelectionDockSummaryText));
+        OnPropertyChanged(nameof(DockInsertButtonText));
         RaiseQuickSettingsLabels();
     }
 
@@ -1499,15 +2001,51 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 OnPropertyChanged(nameof(SelectedTagFilter));
             }
         }
+        foreach (var card in ActiveVisibleList)
+        {
+            card.DirectTriggerTooltip = card.HasRapidAlias
+                ? _loc.Format("Str.Card.EditAliasTooltip", card.DirectTriggerSyntax)
+                : _loc.Get("Str.Card.AddAliasTooltip");
+        }
+        OnPropertyChanged(nameof(ClipboardMonitorStatusText));
+        OnPropertyChanged(nameof(ActiveItemCountText));
+        OnPropertyChanged(nameof(DropTargetLibraryTitle));
+        OnPropertyChanged(nameof(SelectionDockSummaryText));
+        OnPropertyChanged(nameof(DockInsertButtonText));
+        RaiseQuickSettingsLabels();
+    }
+
+    private void OnEffectiveThemeChanged(object? sender, bool isDark) => RaiseQuickSettingsLabels();
+
+    private void OnEffectiveSkinChanged(object? sender, AppSkin skin)
+    {
+        OnPropertyChanged(nameof(CurrentSkin));
+        OnPropertyChanged(nameof(UseTwoColumnBento));
+        OnPropertyChanged(nameof(ContentListPadding));
+        foreach (var card in ActiveVisibleList)
+        {
+            card.DirectTriggerTooltip = card.HasRapidAlias
+                ? _loc.Format("Str.Card.EditAliasTooltip", card.DirectTriggerSyntax)
+                : _loc.Get("Str.Card.AddAliasTooltip");
+        }
+        OnPropertyChanged(nameof(ClipboardMonitorStatusText));
+        OnPropertyChanged(nameof(ActiveItemCountText));
+        OnPropertyChanged(nameof(DropTargetLibraryTitle));
+        OnPropertyChanged(nameof(SelectionDockSummaryText));
+        OnPropertyChanged(nameof(DockInsertButtonText));
         RaiseQuickSettingsLabels();
     }
 
     private void RaiseQuickSettingsLabels()
     {
         OnPropertyChanged(nameof(ThemeButtonText));
+        OnPropertyChanged(nameof(ThemeShortButtonText));
+        OnPropertyChanged(nameof(SkinButtonText));
         OnPropertyChanged(nameof(LanguageButtonText));
         OnPropertyChanged(nameof(WindowModeButtonText));
         OnPropertyChanged(nameof(SoundButtonText));
+        OnPropertyChanged(nameof(SoundIconGlyph));
+        OnPropertyChanged(nameof(OledSyncStatusText));
         OnPropertyChanged(nameof(AutoSeparatorButtonText));
         OnPropertyChanged(nameof(SearchScopeButtonText));
     }
@@ -1524,6 +2062,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public void Dispose()
     {
         _loc.LocaleChanged -= OnLocaleChanged;
+        _themeManager.EffectiveThemeChanged -= OnEffectiveThemeChanged;
+        _themeManager.EffectiveSkinChanged -= OnEffectiveSkinChanged;
         QuickInsert.Dispose();
     }
 }

@@ -1,5 +1,6 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Media.Imaging;
 using PressInsert.App.Infrastructure;
 using PressInsert.App.Services;
@@ -11,10 +12,14 @@ public sealed class ContentCardViewModel : ObservableObject
 {
     private bool _isSelected;
     private int _selectionOrder;
+    private bool _isFirstStarred;
     private bool _isFirstUnstarred;
     private bool _isSwapSource;
     private bool _isEditingRapidId;
     private string _editingRapidIdText;
+    private bool _isEditingRapidAlias;
+    private string _editingRapidAliasText;
+    private string _directTriggerTooltip = string.Empty;
     private BitmapSource? _thumbnail;
 
     public ContentCardViewModel(
@@ -27,6 +32,7 @@ public sealed class ContentCardViewModel : ObservableObject
         LibraryName = libraryName;
         TemplateVariables = templateVariables;
         _editingRapidIdText = record.RapidId.ToString();
+        _editingRapidAliasText = record.RapidAlias ?? string.Empty;
 
         FileSubtype = record.ContentType == ContentType.File
             ? ThumbnailLoader.ClassifyFileSubtype(record.FilePath)
@@ -43,10 +49,29 @@ public sealed class ContentCardViewModel : ObservableObject
     public long LibraryId => Record.LibraryId;
     public string? LibraryName { get; }
     public ContentType ContentType => Record.ContentType;
+    public bool IsUrl => Record.ContentType == ContentType.Url;
+    public bool IsMediaFile => Record.ContentType == ContentType.File &&
+                               FileSubtype is FileSubtype.Image or FileSubtype.Video or FileSubtype.Audio;
     public FileSubtype FileSubtype { get; }
     public bool IsStarred => Record.IsStarred;
     public string? RapidAlias => Record.RapidAlias;
     public bool HasRapidAlias => !string.IsNullOrWhiteSpace(Record.RapidAlias);
+    public bool HasNoRapidAlias => !HasRapidAlias;
+    public bool ShowExistingAliasPill => HasRapidAlias && !IsEditingRapidAlias;
+    public bool ShowAddAliasButton => !HasRapidAlias && !IsEditingRapidAlias;
+    public string DirectTriggerSyntax => HasRapidAlias ? $"--{RapidAlias}" : $"--{RapidId}";
+    public string ShortPinLabel => HasRapidAlias ? RapidAlias! : RapidId.ToString();
+
+    public string DirectTriggerTooltip
+    {
+        get => _directTriggerTooltip;
+        set => SetProperty(ref _directTriggerTooltip, value);
+    }
+
+    public ICommand? BeginEditRapidAliasCommand { get; set; }
+    public ICommand? CommitEditRapidAliasCommand { get; set; }
+    public ICommand? CancelEditRapidAliasCommand { get; set; }
+
     public string? NoteText => Record.NoteText;
     public bool HasNote => !string.IsNullOrWhiteSpace(Record.NoteText);
     public IReadOnlyList<string> Tags => Record.Tags;
@@ -129,6 +154,12 @@ public sealed class ContentCardViewModel : ObservableObject
             ? SelectionOrderLabel
             : "selected";
 
+    public bool IsFirstStarred
+    {
+        get => _isFirstStarred;
+        set => SetProperty(ref _isFirstStarred, value);
+    }
+
     public bool IsFirstUnstarred
     {
         get => _isFirstUnstarred;
@@ -151,6 +182,25 @@ public sealed class ContentCardViewModel : ObservableObject
     {
         get => _editingRapidIdText;
         set => SetProperty(ref _editingRapidIdText, value);
+    }
+
+    public bool IsEditingRapidAlias
+    {
+        get => _isEditingRapidAlias;
+        set
+        {
+            if (SetProperty(ref _isEditingRapidAlias, value))
+            {
+                OnPropertyChanged(nameof(ShowExistingAliasPill));
+                OnPropertyChanged(nameof(ShowAddAliasButton));
+            }
+        }
+    }
+
+    public string EditingRapidAliasText
+    {
+        get => _editingRapidAliasText;
+        set => SetProperty(ref _editingRapidAliasText, value);
     }
 
     public BitmapSource? Thumbnail
@@ -204,28 +254,21 @@ public sealed class ContentCardViewModel : ObservableObject
             case ContentType.Text:
                 var rawText = Record.TextValue ?? string.Empty;
                 PrimaryPreviewText = rawText.Length > 360 ? rawText[..360] + "…" : rawText;
-                SecondaryMetaText = $"{rawText.Length} chars";
+                SecondaryMetaText = string.Empty;
                 FullTooltipText = rawText;
                 break;
 
             case ContentType.Url:
                 var url = Record.UrlValue ?? Record.TextValue ?? string.Empty;
                 PrimaryPreviewText = url;
-                if (Uri.TryCreate(url, UriKind.Absolute, out var uri))
-                {
-                    SecondaryMetaText = uri.Host;
-                }
+                SecondaryMetaText = string.Empty;
                 FullTooltipText = url;
                 break;
 
             case ContentType.File:
                 var path = Record.FilePath ?? string.Empty;
                 PrimaryPreviewText = string.IsNullOrWhiteSpace(path) ? "(no path)" : Path.GetFileName(path);
-                SecondaryMetaText = IsFileMissing
-                    ? path
-                    : string.IsNullOrEmpty(FileSizeDisplay)
-                        ? path
-                        : $"{FileSizeDisplay} · {Path.GetDirectoryName(path)}";
+                SecondaryMetaText = IsFileMissing ? path : FileSizeDisplay;
                 FullTooltipText = path;
                 break;
         }

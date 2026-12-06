@@ -62,7 +62,7 @@
                 Background="{DynamicResource SurfaceBrush}"
                 BorderBrush="{DynamicResource BorderSubtleBrush}"
                 BorderThickness="1"
-                CornerRadius="12"
+                CornerRadius="8"
                 Padding="12">
             <Grid>
                 <!-- Text / URL Preview -->
@@ -115,7 +115,7 @@
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
-                    <Border Grid.Row="0" Background="#121117" CornerRadius="8" ClipToBounds="True">
+                    <Border Grid.Row="0" Background="#0E1013" CornerRadius="8" ClipToBounds="True">
                         <Grid>
                             <MediaElement x:Name="PlayerElement"
                                           LoadedBehavior="Manual"
@@ -129,11 +129,11 @@
                                         VerticalAlignment="Center">
                                 <TextBlock Text="♪"
                                            FontSize="56"
-                                           Foreground="{DynamicResource AccentPrimaryBrush}"
+                                           Foreground="{DynamicResource AccentSecondaryBrush}"
                                            HorizontalAlignment="Center" />
                                 <TextBlock Text="{Binding FileName}"
                                            FontSize="14"
-                                           Foreground="#F2F1F5"
+                                           Foreground="#F3F4F6"
                                            Margin="0,10,0,0"
                                            HorizontalAlignment="Center" />
                             </StackPanel>
@@ -161,6 +161,7 @@
                                    Grid.Column="1"
                                    Text="00:00 / 00:00"
                                    FontFamily="{StaticResource MonoFontFamily}"
+                                   Typography.NumeralAlignment="Tabular"
                                    FontSize="11.5"
                                    Foreground="{DynamicResource ForegroundVariantBrush}"
                                    VerticalAlignment="Center"
@@ -198,7 +199,9 @@
                             MaxWidth="540">
                     <Border Visibility="{Binding IsMissingFile, Converter={StaticResource BoolToVis}}"
                             Background="{DynamicResource DestructiveSoftBrush}"
-                            CornerRadius="8"
+                            BorderBrush="{DynamicResource DestructiveBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="6"
                             Padding="12,8"
                             Margin="0,0,0,14">
                         <TextBlock Text="{DynamicResource Str.Preview.FileMissing}"

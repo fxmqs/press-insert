@@ -20,6 +20,7 @@ public sealed class SettingsViewModel : ObservableObject
     private readonly Action _onLibraryDataChanged;
 
     private AppThemeMode _selectedTheme;
+    private AppSkin _selectedSkin;
     private string _selectedLocale;
     private WindowBehavior _selectedWindowBehavior;
     private bool _autoStartEnabled;
@@ -59,6 +60,7 @@ public sealed class SettingsViewModel : ObservableObject
         _selectedTabIndex = initialTabIndex;
 
         _selectedTheme = currentSettings.Theme;
+        _selectedSkin = _themeManager.CurrentSkin;
         _selectedLocale = LocalizationService.NormalizeLocale(currentSettings.Locale);
         _selectedWindowBehavior = currentSettings.WindowBehavior;
         _autoStartEnabled = SafeReadAutoStart(currentSettings.AutoStartEnabled);
@@ -91,6 +93,26 @@ public sealed class SettingsViewModel : ObservableObject
             {
                 _themeManager.ApplyTheme(value);
                 PersistAndNotify();
+            }
+        }
+    }
+
+    public AppSkin SelectedSkin
+    {
+        get => _selectedSkin;
+        set
+        {
+            if (SetProperty(ref _selectedSkin, value))
+            {
+                _themeManager.ApplySkin(value);
+                try
+                {
+                    _services.Database.SetSetting(AppSkinExtensions.SettingKey, value.ToSettingValue());
+                }
+                catch (Exception ex)
+                {
+                    _logger.Warn("Settings", $"Failed to persist ui_skin setting ({ex.GetType().Name}).");
+                }
             }
         }
     }

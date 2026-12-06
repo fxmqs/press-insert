@@ -1,0 +1,197 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:sys="clr-namespace:System;assembly=mscorlib">
+
+    <!-- Gestalt Spatial Bento & Common-Region Structural Geometry -->
+    <Thickness x:Key="ShellOuterMargin">0</Thickness>
+
+    <CornerRadius x:Key="QuickBarCornerRadius">8</CornerRadius>
+    <Thickness x:Key="QuickBarBorderThickness">0</Thickness>
+    <Thickness x:Key="QuickBarMargin">16,8,16,6</Thickness>
+    <Thickness x:Key="QuickBarPadding">8,2.5</Thickness>
+    <Thickness x:Key="QuickButtonMargin">0,0,2,0</Thickness>
+    <Visibility x:Key="QuickBarDividerVisibility">Visible</Visibility>
+
+    <CornerRadius x:Key="LibraryBarCornerRadius">0</CornerRadius>
+    <Thickness x:Key="LibraryBarBorderThickness">0</Thickness>
+    <Thickness x:Key="LibraryBarMargin">16,0,16,8</Thickness>
+    <Thickness x:Key="LibraryBarPadding">0</Thickness>
+    <CornerRadius x:Key="LibraryDockCornerRadius">10</CornerRadius>
+    <Thickness x:Key="LibraryDockBorderThickness">1</Thickness>
+    <Thickness x:Key="LibraryDockPadding">4</Thickness>
+
+    <CornerRadius x:Key="LibraryTabCornerRadius">7</CornerRadius>
+    <Thickness x:Key="LibraryTabBorderThickness">1</Thickness>
+    <Thickness x:Key="LibraryTabMargin">0,0,2,0</Thickness>
+    <Thickness x:Key="LibraryTabPadding">10,5.5</Thickness>
+    <sys:Double x:Key="LibraryTabActiveIndicatorHeight">0</sys:Double>
+    <CornerRadius x:Key="LibraryTabCountCornerRadius">6</CornerRadius>
+
+    <CornerRadius x:Key="SearchBarCornerRadius">0</CornerRadius>
+    <Thickness x:Key="SearchBarBorderThickness">0</Thickness>
+    <Thickness x:Key="SearchBarMargin">16,0,16,8</Thickness>
+    <Thickness x:Key="SearchBarPadding">0</Thickness>
+    <sys:Double x:Key="SearchControlHeight">32</sys:Double>
+    <CornerRadius x:Key="FilterDockCornerRadius">8</CornerRadius>
+    <Thickness x:Key="FilterDockPadding">3</Thickness>
+    <Visibility x:Key="FilterDividerVisibility">Collapsed</Visibility>
+
+    <Thickness x:Key="SwapBannerMargin">16,0,16,10</Thickness>
+    <CornerRadius x:Key="SwapBannerCornerRadius">10</CornerRadius>
+    <sys:Double x:Key="SwapBannerRailWidth">0</sys:Double>
+
+    <Thickness x:Key="ListAreaPadding">12,2,8,86</Thickness>
+    <Visibility x:Key="PinnedHeaderVisibility">Collapsed</Visibility>
+    <CornerRadius x:Key="SectionHeaderPillCornerRadius">10</CornerRadius>
+    <Thickness x:Key="SectionHeaderPillPadding">8,2.5</Thickness>
+
+    <CornerRadius x:Key="CardCornerRadius">12</CornerRadius>
+    <Thickness x:Key="CardSelectedBorderThickness">1.5</Thickness>
+    <sys:Double x:Key="CardSelectionRailWidth">0</sys:Double>
+    <Thickness x:Key="CardContentMargin">13,11,13,11</Thickness>
+    <Thickness x:Key="CardItemMargin">4,4,4,4</Thickness>
+    <VerticalAlignment x:Key="CardItemVerticalAlignment">Stretch</VerticalAlignment>
+    <sys:Double x:Key="CardActionRestOpacity">0.50</sys:Double>
+
+    <sys:Double x:Key="ThumbnailSize">60</sys:Double>
+    <CornerRadius x:Key="ThumbnailCornerRadius">8</CornerRadius>
+    <CornerRadius x:Key="OrderBadgeCornerRadius">6</CornerRadius>
+    <CornerRadius x:Key="RapidIdCornerRadius">6</CornerRadius>
+    <CornerRadius x:Key="AliasBadgeCornerRadius">10</CornerRadius>
+    <CornerRadius x:Key="TypeBadgeCornerRadius">6</CornerRadius>
+    <CornerRadius x:Key="TagCornerRadius">10</CornerRadius>
+
+    <Thickness x:Key="NoteLeftRuleThickness">0</Thickness>
+    <Thickness x:Key="NoteLeftPadding">0</Thickness>
+
+    <Thickness x:Key="FabMargin">0,0,16,12</Thickness>
+    <CornerRadius x:Key="SelectionDockCornerRadius">12</CornerRadius>
+    <CornerRadius x:Key="OverlayCornerRadius">14</CornerRadius>
+    <CornerRadius x:Key="OverlayFooterCornerRadius">0,0,14,14</CornerRadius>
+    <sys:Double x:Key="OverlayEmblemSize">8</sys:Double>
+    <CornerRadius x:Key="OverlayEmblemCornerRadius">4</CornerRadius>
+    <CornerRadius x:Key="OverlayTokenCornerRadius">8</CornerRadius>
+    <CornerRadius x:Key="OverlayPreviewCornerRadius">10</CornerRadius>
+    <CornerRadius x:Key="TemplateWindowCornerRadius">12</CornerRadius>
+    <CornerRadius x:Key="TemplateHeaderCornerRadius">12,12,0,0</CornerRadius>
+    <CornerRadius x:Key="TemplateFooterCornerRadius">0,0,12,12</CornerRadius>
+    <CornerRadius x:Key="KeycapCornerRadius">6</CornerRadius>
+
+    <!-- Gestalt Dock Utility Button (Elevates to CardBackground on Hover for Figure-Ground Depth) -->
+    <Style x:Key="QuickPillButtonStyle" TargetType="Button">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{DynamicResource ForegroundSecondaryBrush}" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Padding" Value="6.5,2.5" />
+        <Setter Property="FontSize" Value="11" />
+        <Setter Property="FontFamily" Value="{StaticResource UiFontFamily}" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Bd"
+                            Background="{TemplateBinding Background}"
+                            CornerRadius="6"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
+                            <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+                            <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Gestalt Common-Region Segmented Filter Chip (Elevates as Tactile Chip Inside Recessed Well) -->
+    <Style x:Key="FilterChipToggleStyle" TargetType="ToggleButton">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{DynamicResource ForegroundVariantBrush}" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="9,3" />
+        <Setter Property="FontSize" Value="11.5" />
+        <Setter Property="FontFamily" Value="{StaticResource UiFontFamily}" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToggleButton">
+                    <Border x:Name="Bd"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="6"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="IsMouseOver" Value="True" />
+                                <Condition Property="IsChecked" Value="False" />
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+                            <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}" />
+                        </MultiTrigger>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentBorderBrush}" />
+                            <Setter Property="Foreground" Value="{DynamicResource AccentTextBrush}" />
+                            <Setter Property="FontWeight" Value="SemiBold" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Gestalt 46x46 Soft-Sculpted Alpine Cobalt FAB -->
+    <Style x:Key="FabButtonStyle" TargetType="Button">
+        <Setter Property="Width" Value="46" />
+        <Setter Property="Height" Value="46" />
+        <Setter Property="Background" Value="{DynamicResource AccentPrimaryBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource AccentPrimaryHoverBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Foreground" Value="{DynamicResource AccentForegroundBrush}" />
+        <Setter Property="FontSize" Value="21" />
+        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Bd"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="14">
+                        <Border.Effect>
+                            <DropShadowEffect BlurRadius="14" ShadowDepth="3" Direction="270" Opacity="0.22" Color="#0F172A" />
+                        </Border.Effect>
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-2,0,0" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource AccentPrimaryHoverBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource AccentPrimaryPressedBrush}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Gestalt Quiet Ghost Library CRUD Buttons -->
+    <Style x:Key="LibraryActionButtonStyle" TargetType="Button" BasedOn="{StaticResource GhostIconButtonStyle}" />
+
+    <Style x:Key="LibraryDeleteButtonStyle" TargetType="Button" BasedOn="{StaticResource GhostDangerButtonStyle}" />
+</ResourceDictionary>

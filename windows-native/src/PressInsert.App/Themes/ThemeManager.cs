@@ -9,17 +9,15 @@ namespace PressInsert.App.Themes;
 
 /// <summary>
 /// Synchronizes PressInsert theme selection (<see cref="AppThemeMode"/>: System / Light / Dark)
-/// across .NET 10 WPF Fluent <see cref="WpfThemeMode"/>, PressInsert color dictionaries,
-/// and Win32 DWM window chrome (<see cref="IDwmHelper"/>).
+/// and visual skin (<see cref="AppSkin"/>: Original / Juice-1 / Gestalt) across .NET 10 WPF Fluent
+/// <see cref="WpfThemeMode"/>, skin color/style resource dictionaries, and Win32 DWM window chrome.
 /// </summary>
 public sealed class ThemeManager : IDisposable
 {
-    private const string LightUri = "Themes/LightTheme.xaml";
-    private const string DarkUri = "Themes/DarkTheme.xaml";
-
     private readonly IDwmHelper _dwmHelper;
     private readonly AppLogger _logger;
     private ResourceDictionary? _activeThemeDictionary;
+    private ResourceDictionary? _activeSkinStylesDictionary;
     private bool _disposed;
 
     public ThemeManager(IDwmHelper dwmHelper, AppLogger logger)
@@ -31,13 +29,20 @@ public sealed class ThemeManager : IDisposable
 
     public AppThemeMode CurrentMode { get; private set; } = AppThemeMode.System;
 
+    public AppSkin CurrentSkin { get; private set; } = AppSkin.Original;
+
     public bool IsDarkEffective { get; private set; }
 
     public event EventHandler<bool>? EffectiveThemeChanged;
 
-    public void ApplyTheme(AppThemeMode mode)
+    public event EventHandler<AppSkin>? EffectiveSkinChanged;
+
+    public void Apply(AppThemeMode mode, AppSkin skin)
     {
+        var skinChanged = CurrentSkin != skin;
         CurrentMode = mode;
+        CurrentSkin = skin;
+
         var isDark = mode switch
         {
             AppThemeMode.Dark => true,
@@ -46,10 +51,18 @@ public sealed class ThemeManager : IDisposable
         };
 
         IsDarkEffective = isDark;
-        ApplyWpfTheme(mode, isDark);
+        ApplyWpfThemeAndSkin(mode, isDark, skin);
         ApplyToAllOpenWindows();
         EffectiveThemeChanged?.Invoke(this, isDark);
+        if (skinChanged)
+        {
+            EffectiveSkinChanged?.Invoke(this, skin);
+        }
     }
+
+    public void ApplyTheme(AppThemeMode mode) => Apply(mode, CurrentSkin);
+
+    public void ApplySkin(AppSkin skin) => Apply(CurrentMode, skin);
 
     public AppThemeMode CycleTheme()
     {
@@ -60,6 +73,18 @@ public sealed class ThemeManager : IDisposable
             _ => AppThemeMode.System,
         };
         ApplyTheme(next);
+        return next;
+    }
+
+    public AppSkin CycleSkin()
+    {
+        var next = CurrentSkin switch
+        {
+            AppSkin.Original => AppSkin.Juice1,
+            AppSkin.Juice1 => AppSkin.Gestalt,
+            _ => AppSkin.Original,
+        };
+        ApplySkin(next);
         return next;
     }
 
@@ -86,7 +111,7 @@ public sealed class ThemeManager : IDisposable
         }
     }
 
-    private void ApplyWpfTheme(AppThemeMode mode, bool isDark)
+    private void ApplyWpfThemeAndSkin(AppThemeMode mode, bool isDark, AppSkin skin)
     {
         var app = Application.Current;
         if (app is null) return;
@@ -107,34 +132,63 @@ public sealed class ThemeManager : IDisposable
             _logger.Warn("Theme", $"Failed to set WPF Fluent ThemeMode ({ex.GetType().Name}).");
         }
 
-        var uriPath = isDark ? DarkUri : LightUri;
-        var newDict = new ResourceDictionary
-        {
-            Source = new Uri($"pack://application:,,,/PressInsert;component/{uriPath}", UriKind.Absolute),
-        };
+        var folder = skin.ToFolderName();
+        var paletteUri = $"Themes/Skins/{folder}/{(isDark ? "DarkTheme.xaml" : "LightTheme.xaml")}";
+        var stylesUri = $"Themes/Skins/{folder}/SkinStyles.xaml";
 
         var merged = app.Resources.MergedDictionaries;
-        var existing = _activeThemeDictionary ?? merged.FirstOrDefault(d =>
-            d.Source?.OriginalString.Contains("Themes/LightTheme.xaml", StringComparison.OrdinalIgnoreCase) == true ||
-            d.Source?.OriginalString.Contains("Themes/DarkTheme.xaml", StringComparison.OrdinalIgnoreCase) == true);
+
+        var newPalette = new ResourceDictionary
+        {
+            Source = new Uri($"pack://application:,,,/PressInsert;component/{paletteUri}", UriKind.Absolute),
+        };
+        ReplaceMergedDictionary(
+            merged,
+            ref _activeThemeDictionary,
+            newPalette,
+            d => d.Source?.OriginalString.Contains("LightTheme.xaml", StringComparison.OrdinalIgnoreCase) == true ||
+                 d.Source?.OriginalString.Contains("DarkTheme.xaml", StringComparison.OrdinalIgnoreCase) == true,
+            fallbackInsertIndex: 0);
+
+        var newSkinStyles = new ResourceDictionary
+        {
+            Source = new Uri($"pack://application:,,,/PressInsert;component/{stylesUri}", UriKind.Absolute),
+        };
+        var styleInsertIndex = Math.Min(2, merged.Count);
+        ReplaceMergedDictionary(
+            merged,
+            ref _activeSkinStylesDictionary,
+            newSkinStyles,
+            d => d.Source?.OriginalString.Contains("SkinStyles.xaml", StringComparison.OrdinalIgnoreCase) == true,
+            fallbackInsertIndex: styleInsertIndex);
+    }
+
+    private static void ReplaceMergedDictionary(
+        System.Collections.ObjectModel.Collection<ResourceDictionary> merged,
+        ref ResourceDictionary? tracked,
+        ResourceDictionary replacement,
+        Func<ResourceDictionary, bool> matcher,
+        int fallbackInsertIndex)
+    {
+        var existing = tracked ?? merged.FirstOrDefault(matcher);
         if (existing is not null)
         {
             var idx = merged.IndexOf(existing);
             if (idx >= 0)
             {
-                merged[idx] = newDict;
+                merged[idx] = replacement;
             }
             else
             {
-                merged.Insert(0, newDict);
+                merged.Insert(Math.Clamp(fallbackInsertIndex, 0, merged.Count), replacement);
             }
         }
         else
         {
-            merged.Insert(0, newDict);
+            merged.Insert(Math.Clamp(fallbackInsertIndex, 0, merged.Count), replacement);
         }
 
-        _activeThemeDictionary = newDict;
+        tracked = replacement;
     }
 
     private void ApplyToAllOpenWindows()

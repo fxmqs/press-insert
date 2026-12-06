@@ -181,11 +181,15 @@ public sealed class WpfStaTestHost : IDisposable
         merged.Clear();
         merged.Add(new ResourceDictionary
         {
-            Source = new Uri("pack://application:,,,/PressInsert;component/Themes/LightTheme.xaml", UriKind.Absolute),
+            Source = new Uri("pack://application:,,,/PressInsert;component/Themes/Skins/Original/LightTheme.xaml", UriKind.Absolute),
         });
         merged.Add(new ResourceDictionary
         {
             Source = new Uri("pack://application:,,,/PressInsert;component/Themes/Styles.xaml", UriKind.Absolute),
+        });
+        merged.Add(new ResourceDictionary
+        {
+            Source = new Uri("pack://application:,,,/PressInsert;component/Themes/Skins/Original/SkinStyles.xaml", UriKind.Absolute),
         });
         merged.Add(new ResourceDictionary
         {

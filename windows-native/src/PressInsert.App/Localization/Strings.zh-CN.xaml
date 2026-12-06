@@ -24,6 +24,9 @@
     <sys:String x:Key="Str.QuickSettings.Theme.System">主题：跟随系统</sys:String>
     <sys:String x:Key="Str.QuickSettings.Theme.Light">主题：浅色</sys:String>
     <sys:String x:Key="Str.QuickSettings.Theme.Dark">主题：深色</sys:String>
+    <sys:String x:Key="Str.QuickSettings.Skin.Original">皮肤：原版</sys:String>
+    <sys:String x:Key="Str.QuickSettings.Skin.Juice1">皮肤：Juice-1</sys:String>
+    <sys:String x:Key="Str.QuickSettings.Skin.Gestalt">皮肤：Gestalt</sys:String>
     <sys:String x:Key="Str.QuickSettings.Language">中文</sys:String>
     <sys:String x:Key="Str.QuickSettings.WindowMode.Normal">窗口：普通</sys:String>
     <sys:String x:Key="Str.QuickSettings.WindowMode.Minimize">窗口：插入后最小化</sys:String>
@@ -71,7 +74,8 @@
     <!-- Content List & Cards -->
     <sys:String x:Key="Str.Content.Empty">暂无内容，点击右下角 + 或按 Ctrl+N 创建内容。</sys:String>
     <sys:String x:Key="Str.Content.SearchEmpty">没有找到匹配的内容。</sys:String>
-    <sys:String x:Key="Str.Content.StarredDivider">其他内容</sys:String>
+    <sys:String x:Key="Str.Content.StarredHeader">置顶</sys:String>
+    <sys:String x:Key="Str.Content.StarredDivider">常规</sys:String>
     <sys:String x:Key="Str.Content.Star">标星</sys:String>
     <sys:String x:Key="Str.Content.Unstar">取消标星</sys:String>
     <sys:String x:Key="Str.Content.SwapPosition">调整位置</sys:String>
@@ -103,6 +107,13 @@
     <sys:String x:Key="Str.Template.Subtitle">插入前请填写以下模板占位符，首尾空白字符将按原样保留。</sys:String>
     <sys:String x:Key="Str.Template.Confirm">确认插入 (Enter)</sys:String>
     <sys:String x:Key="Str.Template.Hint">Enter 确认插入 · Shift+Enter 换行 · Esc 取消</sys:String>
+
+    <!-- Hardware Keycap Hint Labels -->
+    <sys:String x:Key="Str.KeyHint.Combine">组合</sys:String>
+    <sys:String x:Key="Str.KeyHint.Undo">回退</sys:String>
+    <sys:String x:Key="Str.KeyHint.Insert">插入</sys:String>
+    <sys:String x:Key="Str.KeyHint.Newline">换行</sys:String>
+    <sys:String x:Key="Str.KeyHint.Cancel">取消</sys:String>
 
     <!-- Content Editor Dialog -->
     <sys:String x:Key="Str.Editor.CreateTitle">新建内容</sys:String>
@@ -146,6 +157,11 @@
     <sys:String x:Key="Str.Settings.Appearance">外观与行为</sys:String>
     <sys:String x:Key="Str.Settings.Theme">主题外观</sys:String>
     <sys:String x:Key="Str.Settings.ThemeDesc">在跟随系统、浅色与深色模式之间切换。</sys:String>
+    <sys:String x:Key="Str.Settings.Skin">界面皮肤</sys:String>
+    <sys:String x:Key="Str.Settings.SkinDesc">在原版 Fluent、Juice-1 瑞士编辑风与 Gestalt 感知工作台之间实时切换。</sys:String>
+    <sys:String x:Key="Str.Settings.SkinOriginal">原版 (Original)</sys:String>
+    <sys:String x:Key="Str.Settings.SkinJuice1">Juice-1</sys:String>
+    <sys:String x:Key="Str.Settings.SkinGestalt">Gestalt</sys:String>
     <sys:String x:Key="Str.Settings.Language">界面语言</sys:String>
     <sys:String x:Key="Str.Settings.LanguageDesc">实时切换中文或英文界面。</sys:String>
     <sys:String x:Key="Str.Settings.WindowBehavior">窗口模式</sys:String>
@@ -208,4 +224,43 @@
     <sys:String x:Key="Str.Toast.LostFilesFound">找到 {0} 个可恢复文件。</sys:String>
     <sys:String x:Key="Str.Toast.LostFilesNone">未找到可恢复的缺失文件。</sys:String>
     <sys:String x:Key="Str.Toast.LostFilesRelinked">已重新关联 {0} 个文件。</sys:String>
+
+    <!-- UE Upgrades: Inline Card Actions, Selection Command Dock, Drop Zone & Status Bar -->
+    <sys:String x:Key="Str.Card.QuickInsert">插入</sys:String>
+    <sys:String x:Key="Str.Card.TriggerTooltip">在任意输入框输入 {0} 回车直接插入（点击复制触发词）</sys:String>
+    <sys:String x:Key="Str.Toast.TriggerCopied">已复制直插触发词：{0}</sys:String>
+    <sys:String x:Key="Str.Dock.SelectedSingle">已选 1 项 (#1)</sys:String>
+    <sys:String x:Key="Str.Dock.SelectedMulti">已选 {0} 项 ({1})</sys:String>
+    <sys:String x:Key="Str.Dock.InsertSingle">插入 (Enter)</sys:String>
+    <sys:String x:Key="Str.Dock.InsertOrdered">按序插入 (Enter)</sys:String>
+    <sys:String x:Key="Str.Dock.Swap">换位</sys:String>
+    <sys:String x:Key="Str.Drop.Title">松手即可添加到「{0}」</sys:String>
+    <sys:String x:Key="Str.Drop.Subtitle">支持图片、视频、音频与任意本地文件（自动生成缩略图与快插 ID）</sys:String>
+    <sys:String x:Key="Str.Toast.FilesDropped">已添加 {0} 个文件到「{1}」。</sys:String>
+    <sys:String x:Key="Str.Status.HotkeyHint">唤出: Insert / Ctrl+Alt+I</sys:String>
+    <sys:String x:Key="Str.Status.TriggerHint">直插: -- / =- / *-</sys:String>
+    <sys:String x:Key="Str.Status.DropHint">双击插入 · 拖放文件入库</sys:String>
+    <sys:String x:Key="Str.Status.ClipboardOn">剪贴板监听: 开</sys:String>
+    <sys:String x:Key="Str.Status.ClipboardOff">剪贴板监听: 关</sys:String>
+    <sys:String x:Key="Str.Status.ItemCount">{0} 项</sys:String>
+    <sys:String x:Key="Str.Sidebar.LibrariesHeader">内容库</sys:String>
+    <sys:String x:Key="Str.Layout.Single">原稿</sys:String>
+    <sys:String x:Key="Str.Layout.Split">二分栏</sys:String>
+    <sys:String x:Key="Str.Layout.ToggleTooltip">切换布局：原稿单栏 / 二分栏</sys:String>
+    <sys:String x:Key="Str.QuickInsert.Button">快插</sys:String>
+    <sys:String x:Key="Str.QuickInsert.Launch">立即发射</sys:String>
+    <sys:String x:Key="Str.Card.AddAlias">+ 设别名</sys:String>
+    <sys:String x:Key="Str.Card.AddAliasTooltip">点击行内设置别名（如 intro_a）· 任意输入框敲 --别名 回车直插</sys:String>
+    <sys:String x:Key="Str.Card.EditAliasTooltip">点击行内修改别名 · 任意输入框敲 {0} 回车直插</sys:String>
+    <sys:String x:Key="Str.Card.CopyTriggerMenu">复制直插触发词</sys:String>
+    <sys:String x:Key="Str.Toast.AliasSaved">已设置别名：--{0}</sys:String>
+    <sys:String x:Key="Str.Toast.AliasCleared">已清除别名。</sys:String>
+    <sys:String x:Key="Str.Toast.AliasInvalid">别名无效：{0}</sys:String>
+    <sys:String x:Key="Str.Toast.AliasTooLong">别名长度不能超过 {0} 个字符。</sys:String>
+    <sys:String x:Key="Str.Toast.AliasNumericOnly">别名不能为纯数字，须至少包含 1 个英文字母。</sys:String>
+    <sys:String x:Key="Str.Toast.AliasInvalidChars">别名仅支持英文字母、数字、下划线或连字符，且须至少包含 1 个字母。</sys:String>
+    <sys:String x:Key="Str.Toast.AliasDuplicate">别名「{0}」已被占用。</sys:String>
+    <sys:String x:Key="Str.Theme.ShortLight">浅色</sys:String>
+    <sys:String x:Key="Str.Theme.ShortDark">深色</sys:String>
+    <sys:String x:Key="Str.Theme.ShortSystem">跟随</sys:String>
 </ResourceDictionary>

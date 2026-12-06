@@ -13,17 +13,20 @@
         SizeToContent="Height"
         Width="520"
         MaxHeight="800"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Ideal"
         FontFamily="{StaticResource UiFontFamily}"
         PreviewKeyDown="OnWindowPreviewKeyDown">
 
-    <!-- Outer margin gives DropShadowEffect clean breathing room -->
+    <!-- Decluttered Tactile Deck Frameless Template Cartridge -->
     <Border Margin="18"
-            Background="{DynamicResource AppBackgroundBrush}"
+            Background="{DynamicResource CardBackgroundBrush}"
             BorderBrush="{DynamicResource BorderStrongBrush}"
-            BorderThickness="1"
-            CornerRadius="14">
+            BorderThickness="1,1,1,2.5"
+            CornerRadius="{DynamicResource TemplateWindowCornerRadius}">
         <Border.Effect>
-            <DropShadowEffect BlurRadius="24" ShadowDepth="8" Direction="270" Opacity="0.35" Color="#000000" />
+            <DropShadowEffect BlurRadius="20" ShadowDepth="6" Direction="270" Opacity="0.26" Color="#000000" />
         </Border.Effect>
 
         <Grid>
@@ -33,78 +36,83 @@
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <!-- Draggable Header -->
+            <!-- Clean Draggable Header (Zero verbose subtitle!) -->
             <Border Grid.Row="0"
                     Background="{DynamicResource SurfaceBrush}"
                     BorderBrush="{DynamicResource BorderSubtleBrush}"
                     BorderThickness="0,0,0,1"
-                    CornerRadius="14,14,0,0"
-                    Padding="18,14"
+                    CornerRadius="{DynamicResource TemplateHeaderCornerRadius}"
+                    Padding="18,13"
                     MouseLeftButtonDown="OnHeaderMouseLeftButtonDown">
                 <DockPanel>
                     <Button DockPanel.Dock="Right"
                             Style="{StaticResource GhostIconButtonStyle}"
                             Content="✕"
-                            FontSize="13"
+                            FontSize="12.5"
                             Padding="6,2"
+                            VerticalAlignment="Center"
                             Click="OnCancelClick"
                             automation:AutomationProperties.AutomationId="TemplateCloseButton" />
-                    <StackPanel>
-                        <StackPanel Orientation="Horizontal">
-                            <Border Background="{DynamicResource AccentSoftBrush}"
-                                    CornerRadius="6"
-                                    Padding="6,2"
-                                    Margin="0,0,8,0"
-                                    VerticalAlignment="Center">
-                                <TextBlock Text="{}{{ }}"
-                                           FontFamily="{StaticResource MonoFontFamily}"
-                                           FontSize="11"
-                                           FontWeight="Bold"
-                                           Foreground="{DynamicResource AccentTextBrush}" />
-                            </Border>
-                            <TextBlock Text="{DynamicResource Str.Template.Title}"
-                                       FontSize="14"
-                                       FontWeight="SemiBold"
-                                       Foreground="{DynamicResource ForegroundBrush}"
-                                       VerticalAlignment="Center" />
-                        </StackPanel>
-                        <TextBlock Text="{DynamicResource Str.Template.Subtitle}"
-                                   FontSize="11.5"
-                                   Foreground="{DynamicResource ForegroundVariantBrush}"
-                                   TextWrapping="Wrap"
-                                   Margin="0,4,0,0" />
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Border Background="{DynamicResource AccentSoftBrush}"
+                                BorderBrush="{DynamicResource AccentBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="{DynamicResource TypeBadgeCornerRadius}"
+                                Padding="6,1.5"
+                                Margin="0,0,9,0"
+                                VerticalAlignment="Center">
+                            <TextBlock Text="{}{{ }}"
+                                       FontFamily="{StaticResource MonoFontFamily}"
+                                       FontSize="10.5"
+                                       FontWeight="Bold"
+                                       Foreground="{DynamicResource AccentTextBrush}" />
+                        </Border>
+                        <TextBlock Text="{DynamicResource Str.Template.Title}"
+                                   FontSize="14"
+                                   FontWeight="Bold"
+                                   Foreground="{DynamicResource ForegroundBrush}"
+                                   VerticalAlignment="Center" />
                     </StackPanel>
                 </DockPanel>
             </Border>
 
-            <!-- Scrollable Variable Inputs (capped by Window MaxHeight=800) -->
+            <!-- Scrollable Variable Inputs -->
             <ScrollViewer Grid.Row="1"
                           VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Disabled"
-                          MaxHeight="580"
-                          Padding="18,14">
+                          MaxHeight="560"
+                          Padding="18,16">
                 <ItemsControl x:Name="FieldsItemsControl" ItemsSource="{Binding Fields}">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <StackPanel Margin="0,0,0,12">
-                                <DockPanel Margin="0,0,0,5">
+                            <StackPanel Margin="0,0,0,14">
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
                                     <TextBlock Text="{Binding Name}"
-                                               FontSize="12"
+                                               FontSize="12.5"
                                                FontWeight="SemiBold"
-                                               Foreground="{DynamicResource ForegroundBrush}" />
-                                    <TextBlock Text="{Binding PlaceholderDisplay}"
-                                               FontFamily="{StaticResource MonoFontFamily}"
-                                               FontSize="11"
-                                               Foreground="{DynamicResource AccentTextBrush}"
-                                               Margin="8,0,0,0"
+                                               Foreground="{DynamicResource ForegroundBrush}"
                                                VerticalAlignment="Center" />
-                                </DockPanel>
+                                    <Border Background="{DynamicResource AccentSoftBrush}"
+                                            BorderBrush="{DynamicResource AccentBorderBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="{DynamicResource TypeBadgeCornerRadius}"
+                                            Padding="5.5,1"
+                                            Margin="8,0,0,0"
+                                            VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding PlaceholderDisplay}"
+                                                   FontFamily="{StaticResource MonoFontFamily}"
+                                                   FontSize="10.5"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource AccentTextBrush}" />
+                                    </Border>
+                                </StackPanel>
                                 <TextBox Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}"
                                          Style="{StaticResource SurfaceTextBoxStyle}"
                                          AcceptsReturn="False"
                                          TextWrapping="Wrap"
-                                         MinHeight="34"
+                                         MinHeight="36"
                                          MaxHeight="120"
+                                         Padding="10,7"
                                          VerticalScrollBarVisibility="Auto"
                                          automation:AutomationProperties.AutomationId="{Binding AutomationId}"
                                          automation:AutomationProperties.Name="{Binding Name}"
@@ -116,31 +124,31 @@
                 </ItemsControl>
             </ScrollViewer>
 
-            <!-- Footer Actions -->
+            <!-- Decluttered Action Footer (Zero verbose small hint text!) -->
             <Border Grid.Row="2"
                     Background="{DynamicResource SurfaceBrush}"
                     BorderBrush="{DynamicResource BorderSubtleBrush}"
                     BorderThickness="0,1,0,0"
-                    CornerRadius="0,0,14,14"
+                    CornerRadius="{DynamicResource TemplateFooterCornerRadius}"
                     Padding="18,12">
-                <DockPanel>
-                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                        <Button Content="{DynamicResource Str.Cancel}"
-                                Style="{StaticResource SurfaceButtonStyle}"
-                                Margin="0,0,8,0"
-                                Click="OnCancelClick"
-                                automation:AutomationProperties.AutomationId="TemplateCancelButton" />
-                        <Button Content="{DynamicResource Str.Template.Confirm}"
-                                Style="{StaticResource PrimaryButtonStyle}"
-                                Click="OnConfirmClick"
-                                automation:AutomationProperties.AutomationId="TemplateConfirmButton" />
-                    </StackPanel>
-                    <TextBlock Text="{DynamicResource Str.Template.Hint}"
-                               FontSize="11"
-                               Foreground="{DynamicResource ForegroundVariantBrush}"
-                               VerticalAlignment="Center"
-                               TextTrimming="CharacterEllipsis" />
-                </DockPanel>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <Button Content="{DynamicResource Str.Cancel}"
+                            Style="{StaticResource TactileKeyButtonStyle}"
+                            Padding="14,6"
+                            Margin="0,0,8,0"
+                            Click="OnCancelClick"
+                            automation:AutomationProperties.AutomationId="TemplateCancelButton" />
+                    <Button Style="{StaticResource TactileSignalButtonStyle}"
+                            Padding="14,6"
+                            Click="OnConfirmClick"
+                            automation:AutomationProperties.AutomationId="TemplateConfirmButton"
+                            automation:AutomationProperties.Name="{DynamicResource Str.Template.Confirm}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE945;" FontFamily="Segoe MDL2 Assets" FontSize="11" VerticalAlignment="Center" Margin="0,0,5,0" />
+                            <TextBlock Text="{DynamicResource Str.Template.Confirm}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
             </Border>
         </Grid>
     </Border>

@@ -45,7 +45,8 @@ public sealed class AppController : IDisposable
             : settings.Locale);
 
         _themeManager = new ThemeManager(_services.DwmHelper, _logger);
-        _themeManager.ApplyTheme(settings.Theme);
+        var initialSkin = AppSkinExtensions.ParseSetting(_services.Database.GetSetting(AppSkinExtensions.SettingKey));
+        _themeManager.Apply(settings.Theme, initialSkin);
 
         _sound = new SoundFeedbackService(_logger) { IsEnabled = settings.SoundEnabled };
         _thumbnailLoader = new ThumbnailLoader();

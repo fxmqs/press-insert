@@ -129,6 +129,13 @@ public sealed class QuickInsertViewModel : ObservableObject, IDisposable
         ch == '_' ||
         ch == '-';
 
+    public void OpenEmpty()
+    {
+        IsOpen = true;
+        AdvisoryError = null;
+        RefreshPreview();
+    }
+
     public void AppendChar(char ch)
     {
         if (!IsTokenChar(ch)) return;

@@ -111,14 +111,14 @@
                         Background="{DynamicResource AccentSoftBrush}"
                         BorderBrush="{DynamicResource AccentBorderBrush}"
                         BorderThickness="1"
-                        CornerRadius="8"
+                        CornerRadius="6"
                         Padding="10,8"
                         Margin="0,0,0,12">
                     <StackPanel>
                         <TextBlock Text="{DynamicResource Str.Editor.DetectedVars}"
                                    FontSize="11"
                                    FontWeight="SemiBold"
-                                   Foreground="{DynamicResource AccentPrimaryBrush}" />
+                                   Foreground="{DynamicResource AccentTextBrush}" />
                         <ItemsControl ItemsSource="{Binding DetectedVariables}" Margin="0,6,0,0">
                             <ItemsControl.ItemsPanel>
                                 <ItemsPanelTemplate>
@@ -127,25 +127,28 @@
                             </ItemsControl.ItemsPanel>
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <Border Background="{DynamicResource AppBackgroundBrush}"
+                                    <Border Background="{DynamicResource CardBackgroundBrush}"
                                             BorderBrush="{DynamicResource AccentBorderBrush}"
                                             BorderThickness="1"
-                                            CornerRadius="10"
-                                            Padding="8,2"
+                                            CornerRadius="4"
+                                            Padding="6,1.5"
                                             Margin="0,0,6,4">
                                         <StackPanel Orientation="Horizontal">
                                             <TextBlock Text="{}{{"
                                                        FontFamily="{StaticResource MonoFontFamily}"
                                                        FontSize="11"
-                                                       Foreground="{DynamicResource AccentPrimaryBrush}" />
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource AccentTextBrush}" />
                                             <TextBlock Text="{Binding}"
                                                        FontFamily="{StaticResource MonoFontFamily}"
                                                        FontSize="11"
-                                                       Foreground="{DynamicResource AccentPrimaryBrush}" />
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource AccentTextBrush}" />
                                             <TextBlock Text="}}"
                                                        FontFamily="{StaticResource MonoFontFamily}"
                                                        FontSize="11"
-                                                       Foreground="{DynamicResource AccentPrimaryBrush}" />
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource AccentTextBrush}" />
                                         </StackPanel>
                                     </Border>
                                 </DataTemplate>
@@ -235,6 +238,8 @@
                 <!-- Validation Error Banner -->
                 <Border Visibility="{Binding HasFormValidationError, Converter={StaticResource BoolToVis}}"
                         Background="{DynamicResource DestructiveSoftBrush}"
+                        BorderBrush="{DynamicResource DestructiveBorderBrush}"
+                        BorderThickness="1"
                         CornerRadius="6"
                         Padding="10,6"
                         Margin="0,4,0,4">

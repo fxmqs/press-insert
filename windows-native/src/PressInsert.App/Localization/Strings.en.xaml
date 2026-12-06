@@ -24,6 +24,9 @@
     <sys:String x:Key="Str.QuickSettings.Theme.System">Theme: System</sys:String>
     <sys:String x:Key="Str.QuickSettings.Theme.Light">Theme: Light</sys:String>
     <sys:String x:Key="Str.QuickSettings.Theme.Dark">Theme: Dark</sys:String>
+    <sys:String x:Key="Str.QuickSettings.Skin.Original">Skin: Original</sys:String>
+    <sys:String x:Key="Str.QuickSettings.Skin.Juice1">Skin: Juice-1</sys:String>
+    <sys:String x:Key="Str.QuickSettings.Skin.Gestalt">Skin: Gestalt</sys:String>
     <sys:String x:Key="Str.QuickSettings.Language">EN</sys:String>
     <sys:String x:Key="Str.QuickSettings.WindowMode.Normal">Mode: Normal</sys:String>
     <sys:String x:Key="Str.QuickSettings.WindowMode.Minimize">Mode: Hide After Insert</sys:String>
@@ -71,7 +74,8 @@
     <!-- Content List & Cards -->
     <sys:String x:Key="Str.Content.Empty">No items yet. Click + or press Ctrl+N to create content.</sys:String>
     <sys:String x:Key="Str.Content.SearchEmpty">No matching items found.</sys:String>
-    <sys:String x:Key="Str.Content.StarredDivider">Other Items</sys:String>
+    <sys:String x:Key="Str.Content.StarredHeader">Pinned</sys:String>
+    <sys:String x:Key="Str.Content.StarredDivider">Items</sys:String>
     <sys:String x:Key="Str.Content.Star">Star</sys:String>
     <sys:String x:Key="Str.Content.Unstar">Unstar</sys:String>
     <sys:String x:Key="Str.Content.SwapPosition">Swap Position</sys:String>
@@ -103,6 +107,13 @@
     <sys:String x:Key="Str.Template.Subtitle">Provide values for template placeholders before insertion. Whitespace is preserved verbatim.</sys:String>
     <sys:String x:Key="Str.Template.Confirm">Insert (Enter)</sys:String>
     <sys:String x:Key="Str.Template.Hint">Enter: insert · Shift+Enter: newline · Esc: cancel</sys:String>
+
+    <!-- Hardware Keycap Hint Labels -->
+    <sys:String x:Key="Str.KeyHint.Combine">Combine</sys:String>
+    <sys:String x:Key="Str.KeyHint.Undo">Undo</sys:String>
+    <sys:String x:Key="Str.KeyHint.Insert">Insert</sys:String>
+    <sys:String x:Key="Str.KeyHint.Newline">Newline</sys:String>
+    <sys:String x:Key="Str.KeyHint.Cancel">Cancel</sys:String>
 
     <!-- Content Editor Dialog -->
     <sys:String x:Key="Str.Editor.CreateTitle">Create Content</sys:String>
@@ -146,6 +157,11 @@
     <sys:String x:Key="Str.Settings.Appearance">Appearance &amp; Behavior</sys:String>
     <sys:String x:Key="Str.Settings.Theme">Theme</sys:String>
     <sys:String x:Key="Str.Settings.ThemeDesc">Switch between System, Light, and Dark appearance.</sys:String>
+    <sys:String x:Key="Str.Settings.Skin">UI Skin</sys:String>
+    <sys:String x:Key="Str.Settings.SkinDesc">Switch between Original Fluent, Juice-1 Editorial, and Gestalt Studio skins immediately.</sys:String>
+    <sys:String x:Key="Str.Settings.SkinOriginal">Original</sys:String>
+    <sys:String x:Key="Str.Settings.SkinJuice1">Juice-1</sys:String>
+    <sys:String x:Key="Str.Settings.SkinGestalt">Gestalt</sys:String>
     <sys:String x:Key="Str.Settings.Language">Interface Language</sys:String>
     <sys:String x:Key="Str.Settings.LanguageDesc">Change UI language immediately.</sys:String>
     <sys:String x:Key="Str.Settings.WindowBehavior">Window Mode</sys:String>
@@ -208,4 +224,43 @@
     <sys:String x:Key="Str.Toast.LostFilesFound">Found {0} matching file(s).</sys:String>
     <sys:String x:Key="Str.Toast.LostFilesNone">No recoverable missing files found.</sys:String>
     <sys:String x:Key="Str.Toast.LostFilesRelinked">Relinked {0} file(s).</sys:String>
+
+    <!-- UE Upgrades: Inline Card Actions, Selection Command Dock, Drop Zone & Status Bar -->
+    <sys:String x:Key="Str.Card.QuickInsert">Insert</sys:String>
+    <sys:String x:Key="Str.Card.TriggerTooltip">Type {0} + Enter in any app to insert inline (click to copy)</sys:String>
+    <sys:String x:Key="Str.Toast.TriggerCopied">Copied trigger: {0}</sys:String>
+    <sys:String x:Key="Str.Dock.SelectedSingle">1 selected (#1)</sys:String>
+    <sys:String x:Key="Str.Dock.SelectedMulti">{0} selected ({1})</sys:String>
+    <sys:String x:Key="Str.Dock.InsertSingle">Insert (Enter)</sys:String>
+    <sys:String x:Key="Str.Dock.InsertOrdered">Insert in Order (Enter)</sys:String>
+    <sys:String x:Key="Str.Dock.Swap">Swap</sys:String>
+    <sys:String x:Key="Str.Drop.Title">Drop files to add to "{0}"</sys:String>
+    <sys:String x:Key="Str.Drop.Subtitle">Supports images, videos, audio, and any local file (auto Rapid ID &amp; thumbnail)</sys:String>
+    <sys:String x:Key="Str.Toast.FilesDropped">Added {0} file(s) to "{1}".</sys:String>
+    <sys:String x:Key="Str.Status.HotkeyHint">Open: Insert / Ctrl+Alt+I</sys:String>
+    <sys:String x:Key="Str.Status.TriggerHint">Inline: -- / =- / *-</sys:String>
+    <sys:String x:Key="Str.Status.DropHint">Double-click insert · Drop files</sys:String>
+    <sys:String x:Key="Str.Status.ClipboardOn">Clipboard: On</sys:String>
+    <sys:String x:Key="Str.Status.ClipboardOff">Clipboard: Off</sys:String>
+    <sys:String x:Key="Str.Status.ItemCount">{0} items</sys:String>
+    <sys:String x:Key="Str.Sidebar.LibrariesHeader">LIBRARIES</sys:String>
+    <sys:String x:Key="Str.Layout.Single">Single</sys:String>
+    <sys:String x:Key="Str.Layout.Split">Split</sys:String>
+    <sys:String x:Key="Str.Layout.ToggleTooltip">Switch layout: Single-Column / Two-Pane Split</sys:String>
+    <sys:String x:Key="Str.QuickInsert.Button">Quick</sys:String>
+    <sys:String x:Key="Str.QuickInsert.Launch">Launch</sys:String>
+    <sys:String x:Key="Str.Card.AddAlias">+ Alias</sys:String>
+    <sys:String x:Key="Str.Card.AddAliasTooltip">Click to set alias inline (e.g. intro_a) · Type --alias + Enter anywhere</sys:String>
+    <sys:String x:Key="Str.Card.EditAliasTooltip">Click to edit alias inline · Type {0} + Enter anywhere</sys:String>
+    <sys:String x:Key="Str.Card.CopyTriggerMenu">Copy Direct Trigger</sys:String>
+    <sys:String x:Key="Str.Toast.AliasSaved">Alias saved: --{0}</sys:String>
+    <sys:String x:Key="Str.Toast.AliasCleared">Alias cleared.</sys:String>
+    <sys:String x:Key="Str.Toast.AliasInvalid">Invalid alias: {0}</sys:String>
+    <sys:String x:Key="Str.Toast.AliasTooLong">Alias cannot exceed {0} characters.</sys:String>
+    <sys:String x:Key="Str.Toast.AliasNumericOnly">Alias cannot be purely numeric; include at least one ASCII letter.</sys:String>
+    <sys:String x:Key="Str.Toast.AliasInvalidChars">Alias may only contain ASCII letters, digits, '_' or '-', with at least one letter.</sys:String>
+    <sys:String x:Key="Str.Toast.AliasDuplicate">Alias "{0}" is already in use.</sys:String>
+    <sys:String x:Key="Str.Theme.ShortLight">Light</sys:String>
+    <sys:String x:Key="Str.Theme.ShortDark">Dark</sys:String>
+    <sys:String x:Key="Str.Theme.ShortSystem">Auto</sys:String>
 </ResourceDictionary>

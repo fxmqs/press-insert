@@ -143,6 +143,7 @@ public partial class MainWindow : Window
     private void OnMainWindowLoaded(object sender, RoutedEventArgs e)
     {
         _isLoaded = true;
+        UpdateCompactSidebarMode(ActualWidth);
         AttachWakeHookIfReady();
         _viewModel.ThemeManager.ApplyToWindow(this, enableMica: true, roundedCorners: true);
         FocusActiveList();
@@ -161,9 +162,29 @@ public partial class MainWindow : Window
 
     private void OnWindowBoundsChanged(object? sender, EventArgs e)
     {
+        UpdateCompactSidebarMode(ActualWidth);
         if (!_isLoaded) return;
         _geometrySaveDebounce.Stop();
         _geometrySaveDebounce.Start();
+    }
+
+    protected override void OnRenderSizeChanged(SizeChangedInfo sizeInfo)
+    {
+        base.OnRenderSizeChanged(sizeInfo);
+        UpdateCompactSidebarMode(sizeInfo.NewSize.Width);
+    }
+
+    private void UpdateCompactSidebarMode(double width)
+    {
+        if (width > 0)
+        {
+            _viewModel.UpdateWindowWidth(width);
+        }
+    }
+
+    private void OnSelectionCommandDockSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        _viewModel.UpdateSelectionDockHeight(e.NewSize.Height);
     }
 
     private void OnSaveGeometryTick(object? sender, EventArgs e)
@@ -223,10 +244,25 @@ public partial class MainWindow : Window
         var shift = (mods & ModifierKeys.Shift) == ModifierKeys.Shift;
         var alt = (mods & ModifierKeys.Alt) == ModifierKeys.Alt;
 
-        // Escape works even inside SearchInputBox or ComboBoxes
+        // Escape works even inside SearchInputBox, inline Rapid ID/Alias editors, or ComboBoxes
         if (e.Key == Key.Escape)
         {
             e.Handled = true;
+            if (Keyboard.FocusedElement is TextBox { DataContext: ContentCardViewModel editingCard })
+            {
+                if (editingCard.IsEditingRapidAlias)
+                {
+                    _viewModel.CancelInlineEditRapidAlias(editingCard);
+                    FocusActiveList();
+                    return;
+                }
+                if (editingCard.IsEditingRapidId)
+                {
+                    _viewModel.CancelInlineEditRapidId(editingCard);
+                    FocusActiveList();
+                    return;
+                }
+            }
             if (_viewModel.IsSwapMode)
             {
                 _viewModel.CancelSwapMode();
@@ -256,6 +292,14 @@ public partial class MainWindow : Window
         // Global in-app Ctrl shortcuts (safe even when search box is focused)
         if (ctrl && !alt)
         {
+            if (!shift && e.Key == Key.F)
+            {
+                e.Handled = true;
+                SearchInputBox.Focus();
+                Keyboard.Focus(SearchInputBox);
+                SearchInputBox.SelectAll();
+                return;
+            }
             if (shift && e.Key == Key.N)
             {
                 e.Handled = true;
@@ -284,6 +328,18 @@ public partial class MainWindow : Window
             {
                 e.Handled = true;
                 _viewModel.ReloadAll();
+                return;
+            }
+        }
+
+        // Raycast flow: Down arrow inside SearchInput jumps straight to first visible card (IME off -> Enter inserts!)
+        if (!ctrl && !alt && !shift && e.Key == Key.Down && SearchInputBox.IsKeyboardFocusWithin)
+        {
+            if (_viewModel.SelectFirstVisibleCard())
+            {
+                e.Handled = true;
+                FocusActiveList();
+                ScrollFocusedCardIntoView();
                 return;
             }
         }
@@ -475,7 +531,7 @@ public partial class MainWindow : Window
     // Content Card Mouse, Inline Edit & Context Menu Interactions
     // -----------------------------------------------------------------------
 
-    private void OnCardMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    private async void OnCardMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (sender is not FrameworkElement { DataContext: ContentCardViewModel card }) return;
         if (IsClickInsideInteractiveChild(e.OriginalSource as DependencyObject)) return;
@@ -483,6 +539,15 @@ public partial class MainWindow : Window
         FocusActiveList();
         var ctrl = IsCtrlModifierDown();
         var shift = IsShiftModifierDown();
+
+        if (e.ClickCount >= 2 && !ctrl && !shift && !_viewModel.IsSwapMode)
+        {
+            _viewModel.HandleCardClick(card, isCtrl: false, isShift: false);
+            e.Handled = true;
+            await _viewModel.InsertSingleCardAsync(card);
+            return;
+        }
+
         _viewModel.HandleCardClick(card, ctrl, shift);
         e.Handled = true;
     }
@@ -550,11 +615,13 @@ public partial class MainWindow : Window
         {
             e.Handled = true;
             _viewModel.CommitInlineEditRapidId(card);
+            FocusActiveList();
         }
         else if (e.Key == Key.Escape)
         {
             e.Handled = true;
             _viewModel.CancelInlineEditRapidId(card);
+            FocusActiveList();
         }
     }
 
@@ -563,6 +630,145 @@ public partial class MainWindow : Window
         if (sender is TextBox { DataContext: ContentCardViewModel card } && card.IsEditingRapidId)
         {
             _viewModel.CommitInlineEditRapidId(card);
+        }
+    }
+
+    private void OnInlineRapidAliasVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (sender is TextBox tb && tb.Visibility == Visibility.Visible)
+        {
+            DisableImeOnElement(tb);
+            _ = Dispatcher.BeginInvoke(() =>
+            {
+                DisableImeOnElement(tb);
+                tb.Focus();
+                Keyboard.Focus(tb);
+                tb.SelectAll();
+            });
+        }
+    }
+
+    private void OnInlineRapidAliasKeyDown(object sender, KeyEventArgs e)
+    {
+        if (sender is not TextBox { DataContext: ContentCardViewModel card } tb) return;
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            _viewModel.CommitInlineRapidAliasEdit(card, tb.Text);
+            FocusActiveList();
+        }
+        else if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            _viewModel.CancelInlineEditRapidAlias(card);
+            FocusActiveList();
+        }
+    }
+
+    private void OnInlineRapidAliasLostFocus(object sender, RoutedEventArgs e)
+    {
+        if (sender is TextBox { DataContext: ContentCardViewModel card } tb && card.IsEditingRapidAlias)
+        {
+            _viewModel.CommitInlineRapidAliasEdit(card, tb.Text);
+        }
+    }
+
+    private async void OnQuickInsertLaunchClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        await _viewModel.ExecuteQuickInsertAsync();
+        FocusActiveList();
+    }
+
+    private async void OnCardInsertButtonClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is FrameworkElement { DataContext: ContentCardViewModel card })
+        {
+            await _viewModel.InsertSingleCardAsync(card);
+        }
+    }
+
+    private void OnCardCopyButtonClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is FrameworkElement { DataContext: ContentCardViewModel card })
+        {
+            _viewModel.CopyCardToClipboard(card);
+        }
+    }
+
+    private void OnCardEditButtonClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is FrameworkElement { DataContext: ContentCardViewModel card })
+        {
+            OpenEditContentDialog(card.Record);
+        }
+    }
+
+    private void OnDockDeleteSelectedClick(object sender, RoutedEventArgs e)
+    {
+        var targets = _viewModel.GetSelectedCards();
+        if (targets.Count == 0) return;
+
+        var dialog = new ConfirmDialog(
+            _viewModel.Localization.Get("Str.Content.ConfirmDeleteTitle"),
+            _viewModel.Localization.Format("Str.Content.ConfirmDeleteMessage", targets.Count),
+            _viewModel.Localization.Get("Str.Delete"))
+        {
+            Owner = this,
+        };
+        _viewModel.ThemeManager.ApplyToWindow(dialog, enableMica: false);
+        if (dialog.ShowDialog() == true)
+        {
+            _viewModel.DeleteCards(targets);
+        }
+        FocusActiveList();
+    }
+
+    // -----------------------------------------------------------------------
+    // Drag & Drop Local File Import
+    // -----------------------------------------------------------------------
+
+    private void OnWindowPreviewDragEnter(object sender, DragEventArgs e) => HandleFileDragFeedback(e);
+
+    private void OnWindowPreviewDragOver(object sender, DragEventArgs e) => HandleFileDragFeedback(e);
+
+    private void HandleFileDragFeedback(DragEventArgs e)
+    {
+        if (_viewModel.HasSelectedLibrary && e.Data.GetDataPresent(DataFormats.FileDrop))
+        {
+            e.Effects = DragDropEffects.Copy;
+            e.Handled = true;
+            _viewModel.IsFileDragOver = true;
+        }
+        else
+        {
+            e.Effects = DragDropEffects.None;
+            _viewModel.IsFileDragOver = false;
+        }
+    }
+
+    private void OnWindowPreviewDragLeave(object sender, DragEventArgs e)
+    {
+        var pos = e.GetPosition(this);
+        if (pos.X <= 1 || pos.Y <= 1 || pos.X >= ActualWidth - 1 || pos.Y >= ActualHeight - 1)
+        {
+            _viewModel.IsFileDragOver = false;
+        }
+    }
+
+    private void OnWindowPreviewDrop(object sender, DragEventArgs e)
+    {
+        _viewModel.IsFileDragOver = false;
+        if (!_viewModel.HasSelectedLibrary || !e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+
+        if (e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
+        {
+            e.Handled = true;
+            _viewModel.ImportDroppedFiles(files);
+            FocusActiveList();
         }
     }
 
@@ -630,6 +836,14 @@ public partial class MainWindow : Window
         if (TryGetCardFromMenuItem(sender) is { } card)
         {
             _viewModel.CopyCardToClipboard(card);
+        }
+    }
+
+    private void OnCardMenuCopyTriggerClick(object sender, RoutedEventArgs e)
+    {
+        if (TryGetCardFromMenuItem(sender) is { } card)
+        {
+            _viewModel.CopyDirectTrigger(card);
         }
     }
 
