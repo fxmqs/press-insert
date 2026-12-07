@@ -125,10 +125,16 @@
                     <Border Grid.Column="1" Height="1" Background="{DynamicResource BorderSubtleBrush}" VerticalAlignment="Center" />
                 </Grid>
 
-                <!-- Physical Mechanical Cartridge Card (Tactile 2.5px Bottom Lip + Left Signal Rail + Zero-Shift Drop Indicators) -->
-                <Grid>
+                <!-- Physical Mechanical Cartridge Card (Stationary Outer Drop Container + Inner Translating CardRoot = 0.00 DIP Hit-Zone Drift) -->
+                <Grid x:Name="CardDropContainer"
+                      Background="Transparent"
+                      AllowDrop="True"
+                      DragEnter="OnCardDragOver"
+                      DragOver="OnCardDragOver"
+                      DragLeave="OnCardDragLeave"
+                      Drop="OnCardDrop">
                     <Border x:Name="CardRoot"
-                            AllowDrop="True"
+                            RenderTransformOrigin="0.5,0.5"
                             Background="{DynamicResource CardBackgroundBrush}"
                             BorderBrush="{DynamicResource CardLipBrush}"
                             BorderThickness="1,1,1,2.5"
@@ -140,11 +146,14 @@
                             MouseLeftButtonUp="OnCardMouseLeftButtonUp"
                             MouseMove="OnCardMouseMove"
                             MouseDown="OnCardMouseDown"
-                            MouseRightButtonDown="OnCardMouseRightButtonDown"
-                            DragEnter="OnCardDragOver"
-                            DragOver="OnCardDragOver"
-                            DragLeave="OnCardDragLeave"
-                            Drop="OnCardDrop">
+                            MouseRightButtonDown="OnCardMouseRightButtonDown">
+                        <Border.RenderTransform>
+                            <TransformGroup>
+                                <ScaleTransform ScaleX="1" ScaleY="1" />
+                                <TranslateTransform X="0" Y="0" />
+                                <TranslateTransform X="0" Y="0" />
+                            </TransformGroup>
+                        </Border.RenderTransform>
                     <Border.ToolTip>
                         <ToolTip Content="{Binding FullTooltipText}"
                                  MaxWidth="420"
@@ -471,26 +480,45 @@
                                 </StackPanel>
                             </Grid>
                         </StackPanel>
+
+                        <!-- Warm Drop-Landing Confirmation Flash Overlay -->
+                        <Border x:Name="LandingFlashOverlay"
+                                CornerRadius="9"
+                                Background="{DynamicResource AccentSoftBrush}"
+                                BorderBrush="{DynamicResource AccentTextBrush}"
+                                BorderThickness="2"
+                                Opacity="0"
+                                IsHitTestVisible="False" />
                     </Grid>
                     </Border>
 
-                    <!-- Zero-Height-Shift Overlaid Drop Insertion Bars (WCAG >= 3:1 Across All 6 States) -->
+                    <!-- Zero-Height-Shift Tactile Drop Rails with Glowing End-Cap Dots (WCAG >= 3:1 Across All 6 States) -->
                     <Border x:Name="DropInsertBeforeBar"
-                            Height="3"
-                            CornerRadius="1.5"
-                            Margin="8,0,8,0"
+                            Background="Transparent"
+                            Height="7"
+                            Margin="6,0,6,0"
                             VerticalAlignment="Top"
-                            Background="{DynamicResource AccentTextBrush}"
                             Opacity="0"
-                            IsHitTestVisible="False" />
+                            IsHitTestVisible="False">
+                        <Grid>
+                            <Border Height="2.5" CornerRadius="1.25" Margin="3,0,3,0" VerticalAlignment="Center" Background="{DynamicResource AccentTextBrush}" />
+                            <Ellipse Width="6.5" Height="6.5" HorizontalAlignment="Left" VerticalAlignment="Center" Fill="{DynamicResource AccentTextBrush}" />
+                            <Ellipse Width="6.5" Height="6.5" HorizontalAlignment="Right" VerticalAlignment="Center" Fill="{DynamicResource AccentTextBrush}" />
+                        </Grid>
+                    </Border>
                     <Border x:Name="DropInsertAfterBar"
-                            Height="3"
-                            CornerRadius="1.5"
-                            Margin="8,0,8,0"
+                            Background="Transparent"
+                            Height="7"
+                            Margin="6,0,6,0"
                             VerticalAlignment="Bottom"
-                            Background="{DynamicResource AccentTextBrush}"
                             Opacity="0"
-                            IsHitTestVisible="False" />
+                            IsHitTestVisible="False">
+                        <Grid>
+                            <Border Height="2.5" CornerRadius="1.25" Margin="3,0,3,0" VerticalAlignment="Center" Background="{DynamicResource AccentTextBrush}" />
+                            <Ellipse Width="6.5" Height="6.5" HorizontalAlignment="Left" VerticalAlignment="Center" Fill="{DynamicResource AccentTextBrush}" />
+                            <Ellipse Width="6.5" Height="6.5" HorizontalAlignment="Right" VerticalAlignment="Center" Fill="{DynamicResource AccentTextBrush}" />
+                        </Grid>
+                    </Border>
                 </Grid>
             </StackPanel>
             <DataTemplate.Triggers>
@@ -532,14 +560,98 @@
                 <DataTrigger Binding="{Binding IsSwapSource}" Value="True">
                     <Setter TargetName="CardRoot" Property="Opacity" Value="0.58" />
                 </DataTrigger>
-                <DataTrigger Binding="{Binding IsDragging}" Value="True">
-                    <Setter TargetName="CardRoot" Property="Opacity" Value="0.52" />
+                <DataTrigger Binding="{Binding IsDraggingSource}" Value="True">
+                    <DataTrigger.EnterActions>
+                        <BeginStoryboard>
+                            <Storyboard>
+                                <DoubleAnimation Storyboard.TargetName="CardRoot" Storyboard.TargetProperty="Opacity" To="0.36" Duration="0:0:0.11">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                                <DoubleAnimation Storyboard.TargetName="CardRoot" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleX)" To="0.985" Duration="0:0:0.11">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                                <DoubleAnimation Storyboard.TargetName="CardRoot" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleY)" To="0.985" Duration="0:0:0.11">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                            </Storyboard>
+                        </BeginStoryboard>
+                    </DataTrigger.EnterActions>
+                    <DataTrigger.ExitActions>
+                        <BeginStoryboard>
+                            <Storyboard>
+                                <DoubleAnimation Storyboard.TargetName="CardRoot" Storyboard.TargetProperty="Opacity" To="1.0" Duration="0:0:0.11" FillBehavior="Stop">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                                <DoubleAnimation Storyboard.TargetName="CardRoot" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleX)" To="1.0" Duration="0:0:0.11" FillBehavior="Stop">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                                <DoubleAnimation Storyboard.TargetName="CardRoot" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleY)" To="1.0" Duration="0:0:0.11" FillBehavior="Stop">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                            </Storyboard>
+                        </BeginStoryboard>
+                    </DataTrigger.ExitActions>
                 </DataTrigger>
                 <DataTrigger Binding="{Binding IsDropInsertBefore}" Value="True">
-                    <Setter TargetName="DropInsertBeforeBar" Property="Opacity" Value="1" />
+                    <DataTrigger.EnterActions>
+                        <BeginStoryboard>
+                            <Storyboard>
+                                <DoubleAnimation Storyboard.TargetName="DropInsertBeforeBar" Storyboard.TargetProperty="Opacity" To="1.0" Duration="0:0:0.09">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                                <DoubleAnimation Storyboard.TargetName="CardRoot" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[1].(TranslateTransform.Y)" To="3" Duration="0:0:0.09">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                            </Storyboard>
+                        </BeginStoryboard>
+                    </DataTrigger.EnterActions>
+                    <DataTrigger.ExitActions>
+                        <BeginStoryboard>
+                            <Storyboard>
+                                <DoubleAnimation Storyboard.TargetName="DropInsertBeforeBar" Storyboard.TargetProperty="Opacity" To="0.0" Duration="0:0:0.09" FillBehavior="Stop" />
+                                <DoubleAnimation Storyboard.TargetName="CardRoot" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[1].(TranslateTransform.Y)" To="0" Duration="0:0:0.09" FillBehavior="Stop" />
+                            </Storyboard>
+                        </BeginStoryboard>
+                    </DataTrigger.ExitActions>
                 </DataTrigger>
                 <DataTrigger Binding="{Binding IsDropInsertAfter}" Value="True">
-                    <Setter TargetName="DropInsertAfterBar" Property="Opacity" Value="1" />
+                    <DataTrigger.EnterActions>
+                        <BeginStoryboard>
+                            <Storyboard>
+                                <DoubleAnimation Storyboard.TargetName="DropInsertAfterBar" Storyboard.TargetProperty="Opacity" To="1.0" Duration="0:0:0.09">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                                <DoubleAnimation Storyboard.TargetName="CardRoot" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[2].(TranslateTransform.Y)" To="-3" Duration="0:0:0.09">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                            </Storyboard>
+                        </BeginStoryboard>
+                    </DataTrigger.EnterActions>
+                    <DataTrigger.ExitActions>
+                        <BeginStoryboard>
+                            <Storyboard>
+                                <DoubleAnimation Storyboard.TargetName="DropInsertAfterBar" Storyboard.TargetProperty="Opacity" To="0.0" Duration="0:0:0.09" FillBehavior="Stop" />
+                                <DoubleAnimation Storyboard.TargetName="CardRoot" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[2].(TranslateTransform.Y)" To="0" Duration="0:0:0.09" FillBehavior="Stop" />
+                            </Storyboard>
+                        </BeginStoryboard>
+                    </DataTrigger.ExitActions>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsDropLandingHighlight}" Value="True">
+                    <DataTrigger.EnterActions>
+                        <BeginStoryboard>
+                            <Storyboard>
+                                <DoubleAnimationUsingKeyFrames Storyboard.TargetName="LandingFlashOverlay" Storyboard.TargetProperty="Opacity" FillBehavior="Stop">
+                                    <LinearDoubleKeyFrame KeyTime="0:0:0.00" Value="0.0" />
+                                    <EasingDoubleKeyFrame KeyTime="0:0:0.06" Value="0.68">
+                                        <EasingDoubleKeyFrame.EasingFunction><CubicEase EasingMode="EaseOut" /></EasingDoubleKeyFrame.EasingFunction>
+                                    </EasingDoubleKeyFrame>
+                                    <EasingDoubleKeyFrame KeyTime="0:0:0.36" Value="0.0">
+                                        <EasingDoubleKeyFrame.EasingFunction><CubicEase EasingMode="EaseIn" /></EasingDoubleKeyFrame.EasingFunction>
+                                    </EasingDoubleKeyFrame>
+                                </DoubleAnimationUsingKeyFrames>
+                            </Storyboard>
+                        </BeginStoryboard>
+                    </DataTrigger.EnterActions>
                 </DataTrigger>
             </DataTemplate.Triggers>
         </DataTemplate>
@@ -570,9 +682,15 @@
                     <Border Grid.Column="1" Height="1" Background="{DynamicResource BorderSubtleBrush}" VerticalAlignment="Center" />
                 </Grid>
 
-                <Grid>
+                <Grid x:Name="CardDropContainer"
+                      Background="Transparent"
+                      AllowDrop="True"
+                      DragEnter="OnCardDragOver"
+                      DragOver="OnCardDragOver"
+                      DragLeave="OnCardDragLeave"
+                      Drop="OnCardDrop">
                     <Border x:Name="CardRoot"
-                            AllowDrop="True"
+                            RenderTransformOrigin="0.5,0.5"
                             Background="{DynamicResource CardBackgroundBrush}"
                             BorderBrush="{DynamicResource BorderSubtleBrush}"
                             BorderThickness="1"
@@ -584,11 +702,14 @@
                             MouseLeftButtonUp="OnCardMouseLeftButtonUp"
                             MouseMove="OnCardMouseMove"
                             MouseDown="OnCardMouseDown"
-                            MouseRightButtonDown="OnCardMouseRightButtonDown"
-                            DragEnter="OnCardDragOver"
-                            DragOver="OnCardDragOver"
-                            DragLeave="OnCardDragLeave"
-                            Drop="OnCardDrop">
+                            MouseRightButtonDown="OnCardMouseRightButtonDown">
+                        <Border.RenderTransform>
+                            <TransformGroup>
+                                <ScaleTransform ScaleX="1" ScaleY="1" />
+                                <TranslateTransform X="0" Y="0" />
+                                <TranslateTransform X="0" Y="0" />
+                            </TransformGroup>
+                        </Border.RenderTransform>
                     <Grid>
                         <Border x:Name="SelectionRail" Width="3" HorizontalAlignment="Left" VerticalAlignment="Stretch" Margin="0,5,0,5" CornerRadius="0,2,2,0" Background="{DynamicResource AccentSecondaryBrush}" Visibility="Collapsed" />
                         <Grid Margin="11,7,10,7">
@@ -713,25 +834,43 @@
                                 </StackPanel>
                             </StackPanel>
                         </Grid>
+
+                        <Border x:Name="LandingFlashOverlay"
+                                CornerRadius="5"
+                                Background="{DynamicResource AccentSoftBrush}"
+                                BorderBrush="{DynamicResource AccentTextBrush}"
+                                BorderThickness="2"
+                                Opacity="0"
+                                IsHitTestVisible="False" />
                     </Grid>
                     </Border>
 
                     <Border x:Name="DropInsertBeforeBar"
-                            Height="3"
-                            CornerRadius="1.5"
-                            Margin="6,0,6,0"
+                            Background="Transparent"
+                            Height="7"
+                            Margin="5,0,5,0"
                             VerticalAlignment="Top"
-                            Background="{DynamicResource AccentTextBrush}"
                             Opacity="0"
-                            IsHitTestVisible="False" />
+                            IsHitTestVisible="False">
+                        <Grid>
+                            <Border Height="2.5" CornerRadius="1.25" Margin="3,0,3,0" VerticalAlignment="Center" Background="{DynamicResource AccentTextBrush}" />
+                            <Ellipse Width="6.5" Height="6.5" HorizontalAlignment="Left" VerticalAlignment="Center" Fill="{DynamicResource AccentTextBrush}" />
+                            <Ellipse Width="6.5" Height="6.5" HorizontalAlignment="Right" VerticalAlignment="Center" Fill="{DynamicResource AccentTextBrush}" />
+                        </Grid>
+                    </Border>
                     <Border x:Name="DropInsertAfterBar"
-                            Height="3"
-                            CornerRadius="1.5"
-                            Margin="6,0,6,0"
+                            Background="Transparent"
+                            Height="7"
+                            Margin="5,0,5,0"
                             VerticalAlignment="Bottom"
-                            Background="{DynamicResource AccentTextBrush}"
                             Opacity="0"
-                            IsHitTestVisible="False" />
+                            IsHitTestVisible="False">
+                        <Grid>
+                            <Border Height="2.5" CornerRadius="1.25" Margin="3,0,3,0" VerticalAlignment="Center" Background="{DynamicResource AccentTextBrush}" />
+                            <Ellipse Width="6.5" Height="6.5" HorizontalAlignment="Left" VerticalAlignment="Center" Fill="{DynamicResource AccentTextBrush}" />
+                            <Ellipse Width="6.5" Height="6.5" HorizontalAlignment="Right" VerticalAlignment="Center" Fill="{DynamicResource AccentTextBrush}" />
+                        </Grid>
+                    </Border>
                 </Grid>
             </StackPanel>
             <DataTemplate.Triggers>
@@ -763,14 +902,98 @@
                 <DataTrigger Binding="{Binding IsSwapSource}" Value="True">
                     <Setter TargetName="CardRoot" Property="Opacity" Value="0.58" />
                 </DataTrigger>
-                <DataTrigger Binding="{Binding IsDragging}" Value="True">
-                    <Setter TargetName="CardRoot" Property="Opacity" Value="0.52" />
+                <DataTrigger Binding="{Binding IsDraggingSource}" Value="True">
+                    <DataTrigger.EnterActions>
+                        <BeginStoryboard>
+                            <Storyboard>
+                                <DoubleAnimation Storyboard.TargetName="CardRoot" Storyboard.TargetProperty="Opacity" To="0.36" Duration="0:0:0.11">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                                <DoubleAnimation Storyboard.TargetName="CardRoot" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleX)" To="0.985" Duration="0:0:0.11">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                                <DoubleAnimation Storyboard.TargetName="CardRoot" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleY)" To="0.985" Duration="0:0:0.11">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                            </Storyboard>
+                        </BeginStoryboard>
+                    </DataTrigger.EnterActions>
+                    <DataTrigger.ExitActions>
+                        <BeginStoryboard>
+                            <Storyboard>
+                                <DoubleAnimation Storyboard.TargetName="CardRoot" Storyboard.TargetProperty="Opacity" To="1.0" Duration="0:0:0.11" FillBehavior="Stop">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                                <DoubleAnimation Storyboard.TargetName="CardRoot" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleX)" To="1.0" Duration="0:0:0.11" FillBehavior="Stop">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                                <DoubleAnimation Storyboard.TargetName="CardRoot" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleY)" To="1.0" Duration="0:0:0.11" FillBehavior="Stop">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                            </Storyboard>
+                        </BeginStoryboard>
+                    </DataTrigger.ExitActions>
                 </DataTrigger>
                 <DataTrigger Binding="{Binding IsDropInsertBefore}" Value="True">
-                    <Setter TargetName="DropInsertBeforeBar" Property="Opacity" Value="1" />
+                    <DataTrigger.EnterActions>
+                        <BeginStoryboard>
+                            <Storyboard>
+                                <DoubleAnimation Storyboard.TargetName="DropInsertBeforeBar" Storyboard.TargetProperty="Opacity" To="1.0" Duration="0:0:0.09">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                                <DoubleAnimation Storyboard.TargetName="CardRoot" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[1].(TranslateTransform.Y)" To="3" Duration="0:0:0.09">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                            </Storyboard>
+                        </BeginStoryboard>
+                    </DataTrigger.EnterActions>
+                    <DataTrigger.ExitActions>
+                        <BeginStoryboard>
+                            <Storyboard>
+                                <DoubleAnimation Storyboard.TargetName="DropInsertBeforeBar" Storyboard.TargetProperty="Opacity" To="0.0" Duration="0:0:0.09" FillBehavior="Stop" />
+                                <DoubleAnimation Storyboard.TargetName="CardRoot" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[1].(TranslateTransform.Y)" To="0" Duration="0:0:0.09" FillBehavior="Stop" />
+                            </Storyboard>
+                        </BeginStoryboard>
+                    </DataTrigger.ExitActions>
                 </DataTrigger>
                 <DataTrigger Binding="{Binding IsDropInsertAfter}" Value="True">
-                    <Setter TargetName="DropInsertAfterBar" Property="Opacity" Value="1" />
+                    <DataTrigger.EnterActions>
+                        <BeginStoryboard>
+                            <Storyboard>
+                                <DoubleAnimation Storyboard.TargetName="DropInsertAfterBar" Storyboard.TargetProperty="Opacity" To="1.0" Duration="0:0:0.09">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                                <DoubleAnimation Storyboard.TargetName="CardRoot" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[2].(TranslateTransform.Y)" To="-3" Duration="0:0:0.09">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                            </Storyboard>
+                        </BeginStoryboard>
+                    </DataTrigger.EnterActions>
+                    <DataTrigger.ExitActions>
+                        <BeginStoryboard>
+                            <Storyboard>
+                                <DoubleAnimation Storyboard.TargetName="DropInsertAfterBar" Storyboard.TargetProperty="Opacity" To="0.0" Duration="0:0:0.09" FillBehavior="Stop" />
+                                <DoubleAnimation Storyboard.TargetName="CardRoot" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[2].(TranslateTransform.Y)" To="0" Duration="0:0:0.09" FillBehavior="Stop" />
+                            </Storyboard>
+                        </BeginStoryboard>
+                    </DataTrigger.ExitActions>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsDropLandingHighlight}" Value="True">
+                    <DataTrigger.EnterActions>
+                        <BeginStoryboard>
+                            <Storyboard>
+                                <DoubleAnimationUsingKeyFrames Storyboard.TargetName="LandingFlashOverlay" Storyboard.TargetProperty="Opacity" FillBehavior="Stop">
+                                    <LinearDoubleKeyFrame KeyTime="0:0:0.00" Value="0.0" />
+                                    <EasingDoubleKeyFrame KeyTime="0:0:0.06" Value="0.68">
+                                        <EasingDoubleKeyFrame.EasingFunction><CubicEase EasingMode="EaseOut" /></EasingDoubleKeyFrame.EasingFunction>
+                                    </EasingDoubleKeyFrame>
+                                    <EasingDoubleKeyFrame KeyTime="0:0:0.36" Value="0.0">
+                                        <EasingDoubleKeyFrame.EasingFunction><CubicEase EasingMode="EaseIn" /></EasingDoubleKeyFrame.EasingFunction>
+                                    </EasingDoubleKeyFrame>
+                                </DoubleAnimationUsingKeyFrames>
+                            </Storyboard>
+                        </BeginStoryboard>
+                    </DataTrigger.EnterActions>
                 </DataTrigger>
             </DataTemplate.Triggers>
         </DataTemplate>
@@ -779,9 +1002,15 @@
              TEMPLATE 3: Gestalt 2-Column Spatial Bento Tile
              =================================================================== -->
         <DataTemplate x:Key="GestaltBentoCardTemplate">
-            <Grid>
+            <Grid x:Name="CardDropContainer"
+                  Background="Transparent"
+                  AllowDrop="True"
+                  DragEnter="OnCardDragOver"
+                  DragOver="OnCardDragOver"
+                  DragLeave="OnCardDragLeave"
+                  Drop="OnCardDrop">
                 <Border x:Name="CardRoot"
-                        AllowDrop="True"
+                        RenderTransformOrigin="0.5,0.5"
                         Background="{DynamicResource CardBackgroundBrush}"
                         BorderBrush="{DynamicResource BorderSubtleBrush}"
                         BorderThickness="1"
@@ -795,11 +1024,14 @@
                         MouseLeftButtonUp="OnCardMouseLeftButtonUp"
                         MouseMove="OnCardMouseMove"
                         MouseDown="OnCardMouseDown"
-                        MouseRightButtonDown="OnCardMouseRightButtonDown"
-                        DragEnter="OnCardDragOver"
-                        DragOver="OnCardDragOver"
-                        DragLeave="OnCardDragLeave"
-                        Drop="OnCardDrop">
+                        MouseRightButtonDown="OnCardMouseRightButtonDown">
+                    <Border.RenderTransform>
+                        <TransformGroup>
+                            <ScaleTransform ScaleX="1" ScaleY="1" />
+                            <TranslateTransform X="0" Y="0" />
+                            <TranslateTransform X="0" Y="0" />
+                        </TransformGroup>
+                    </Border.RenderTransform>
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -927,22 +1159,40 @@
                 </Grid>
                 </Border>
 
+                <Border x:Name="LandingFlashOverlay"
+                        CornerRadius="12"
+                        Background="{DynamicResource AccentSoftBrush}"
+                        BorderBrush="{DynamicResource AccentTextBrush}"
+                        BorderThickness="2"
+                        Opacity="0"
+                        IsHitTestVisible="False" />
+
                 <Border x:Name="DropInsertBeforeBar"
-                        Height="3"
-                        CornerRadius="1.5"
-                        Margin="10,0,10,0"
+                        Background="Transparent"
+                        Height="7"
+                        Margin="8,0,8,0"
                         VerticalAlignment="Top"
-                        Background="{DynamicResource AccentTextBrush}"
                         Opacity="0"
-                        IsHitTestVisible="False" />
+                        IsHitTestVisible="False">
+                    <Grid>
+                        <Border Height="2.5" CornerRadius="1.25" Margin="3,0,3,0" VerticalAlignment="Center" Background="{DynamicResource AccentTextBrush}" />
+                        <Ellipse Width="6.5" Height="6.5" HorizontalAlignment="Left" VerticalAlignment="Center" Fill="{DynamicResource AccentTextBrush}" />
+                        <Ellipse Width="6.5" Height="6.5" HorizontalAlignment="Right" VerticalAlignment="Center" Fill="{DynamicResource AccentTextBrush}" />
+                    </Grid>
+                </Border>
                 <Border x:Name="DropInsertAfterBar"
-                        Height="3"
-                        CornerRadius="1.5"
-                        Margin="10,0,10,0"
+                        Background="Transparent"
+                        Height="7"
+                        Margin="8,0,8,0"
                         VerticalAlignment="Bottom"
-                        Background="{DynamicResource AccentTextBrush}"
                         Opacity="0"
-                        IsHitTestVisible="False" />
+                        IsHitTestVisible="False">
+                    <Grid>
+                        <Border Height="2.5" CornerRadius="1.25" Margin="3,0,3,0" VerticalAlignment="Center" Background="{DynamicResource AccentTextBrush}" />
+                        <Ellipse Width="6.5" Height="6.5" HorizontalAlignment="Left" VerticalAlignment="Center" Fill="{DynamicResource AccentTextBrush}" />
+                        <Ellipse Width="6.5" Height="6.5" HorizontalAlignment="Right" VerticalAlignment="Center" Fill="{DynamicResource AccentTextBrush}" />
+                    </Grid>
+                </Border>
             </Grid>
             <DataTemplate.Triggers>
                 <DataTrigger Binding="{Binding HasTemplateVariables}" Value="True">
@@ -975,14 +1225,98 @@
                 <DataTrigger Binding="{Binding IsSwapSource}" Value="True">
                     <Setter TargetName="CardRoot" Property="Opacity" Value="0.58" />
                 </DataTrigger>
-                <DataTrigger Binding="{Binding IsDragging}" Value="True">
-                    <Setter TargetName="CardRoot" Property="Opacity" Value="0.52" />
+                <DataTrigger Binding="{Binding IsDraggingSource}" Value="True">
+                    <DataTrigger.EnterActions>
+                        <BeginStoryboard>
+                            <Storyboard>
+                                <DoubleAnimation Storyboard.TargetName="CardRoot" Storyboard.TargetProperty="Opacity" To="0.36" Duration="0:0:0.11">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                                <DoubleAnimation Storyboard.TargetName="CardRoot" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleX)" To="0.985" Duration="0:0:0.11">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                                <DoubleAnimation Storyboard.TargetName="CardRoot" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleY)" To="0.985" Duration="0:0:0.11">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                            </Storyboard>
+                        </BeginStoryboard>
+                    </DataTrigger.EnterActions>
+                    <DataTrigger.ExitActions>
+                        <BeginStoryboard>
+                            <Storyboard>
+                                <DoubleAnimation Storyboard.TargetName="CardRoot" Storyboard.TargetProperty="Opacity" To="1.0" Duration="0:0:0.11" FillBehavior="Stop">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                                <DoubleAnimation Storyboard.TargetName="CardRoot" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleX)" To="1.0" Duration="0:0:0.11" FillBehavior="Stop">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                                <DoubleAnimation Storyboard.TargetName="CardRoot" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleY)" To="1.0" Duration="0:0:0.11" FillBehavior="Stop">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                            </Storyboard>
+                        </BeginStoryboard>
+                    </DataTrigger.ExitActions>
                 </DataTrigger>
                 <DataTrigger Binding="{Binding IsDropInsertBefore}" Value="True">
-                    <Setter TargetName="DropInsertBeforeBar" Property="Opacity" Value="1" />
+                    <DataTrigger.EnterActions>
+                        <BeginStoryboard>
+                            <Storyboard>
+                                <DoubleAnimation Storyboard.TargetName="DropInsertBeforeBar" Storyboard.TargetProperty="Opacity" To="1.0" Duration="0:0:0.09">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                                <DoubleAnimation Storyboard.TargetName="CardRoot" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[1].(TranslateTransform.Y)" To="3" Duration="0:0:0.09">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                            </Storyboard>
+                        </BeginStoryboard>
+                    </DataTrigger.EnterActions>
+                    <DataTrigger.ExitActions>
+                        <BeginStoryboard>
+                            <Storyboard>
+                                <DoubleAnimation Storyboard.TargetName="DropInsertBeforeBar" Storyboard.TargetProperty="Opacity" To="0.0" Duration="0:0:0.09" FillBehavior="Stop" />
+                                <DoubleAnimation Storyboard.TargetName="CardRoot" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[1].(TranslateTransform.Y)" To="0" Duration="0:0:0.09" FillBehavior="Stop" />
+                            </Storyboard>
+                        </BeginStoryboard>
+                    </DataTrigger.ExitActions>
                 </DataTrigger>
                 <DataTrigger Binding="{Binding IsDropInsertAfter}" Value="True">
-                    <Setter TargetName="DropInsertAfterBar" Property="Opacity" Value="1" />
+                    <DataTrigger.EnterActions>
+                        <BeginStoryboard>
+                            <Storyboard>
+                                <DoubleAnimation Storyboard.TargetName="DropInsertAfterBar" Storyboard.TargetProperty="Opacity" To="1.0" Duration="0:0:0.09">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                                <DoubleAnimation Storyboard.TargetName="CardRoot" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[2].(TranslateTransform.Y)" To="-3" Duration="0:0:0.09">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                            </Storyboard>
+                        </BeginStoryboard>
+                    </DataTrigger.EnterActions>
+                    <DataTrigger.ExitActions>
+                        <BeginStoryboard>
+                            <Storyboard>
+                                <DoubleAnimation Storyboard.TargetName="DropInsertAfterBar" Storyboard.TargetProperty="Opacity" To="0.0" Duration="0:0:0.09" FillBehavior="Stop" />
+                                <DoubleAnimation Storyboard.TargetName="CardRoot" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[2].(TranslateTransform.Y)" To="0" Duration="0:0:0.09" FillBehavior="Stop" />
+                            </Storyboard>
+                        </BeginStoryboard>
+                    </DataTrigger.ExitActions>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsDropLandingHighlight}" Value="True">
+                    <DataTrigger.EnterActions>
+                        <BeginStoryboard>
+                            <Storyboard>
+                                <DoubleAnimationUsingKeyFrames Storyboard.TargetName="LandingFlashOverlay" Storyboard.TargetProperty="Opacity" FillBehavior="Stop">
+                                    <LinearDoubleKeyFrame KeyTime="0:0:0.00" Value="0.0" />
+                                    <EasingDoubleKeyFrame KeyTime="0:0:0.06" Value="0.68">
+                                        <EasingDoubleKeyFrame.EasingFunction><CubicEase EasingMode="EaseOut" /></EasingDoubleKeyFrame.EasingFunction>
+                                    </EasingDoubleKeyFrame>
+                                    <EasingDoubleKeyFrame KeyTime="0:0:0.36" Value="0.0">
+                                        <EasingDoubleKeyFrame.EasingFunction><CubicEase EasingMode="EaseIn" /></EasingDoubleKeyFrame.EasingFunction>
+                                    </EasingDoubleKeyFrame>
+                                </DoubleAnimationUsingKeyFrames>
+                            </Storyboard>
+                        </BeginStoryboard>
+                    </DataTrigger.EnterActions>
                 </DataTrigger>
             </DataTemplate.Triggers>
         </DataTemplate>
@@ -1050,12 +1384,30 @@
                       DragOver="OnLibraryTabDragOver"
                       DragLeave="OnLibraryTabDragLeave"
                       Drop="OnLibraryTabDrop">
+                    <Border x:Name="TabDragGlow"
+                            Margin="-1.5"
+                            CornerRadius="8.5"
+                            BorderBrush="{DynamicResource AccentTextBrush}"
+                            BorderThickness="2"
+                            Opacity="0"
+                            IsHitTestVisible="False">
+                        <Border.Effect>
+                            <BlurEffect Radius="6" />
+                        </Border.Effect>
+                    </Border>
                     <Border x:Name="TabBorder"
+                            RenderTransformOrigin="0.5,0.5"
                             Background="{DynamicResource TabUnselectedBackgroundBrush}"
                             BorderBrush="{DynamicResource TabUnselectedBorderBrush}"
                             BorderThickness="1"
                             CornerRadius="7"
                             Padding="10,5.5">
+                        <Border.RenderTransform>
+                            <TransformGroup>
+                                <ScaleTransform ScaleX="1" ScaleY="1" />
+                                <ScaleTransform ScaleX="1" ScaleY="1" />
+                            </TransformGroup>
+                        </Border.RenderTransform>
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <TextBlock x:Name="TabNameText"
                                        Text="{Binding DisplayName}"
@@ -1122,6 +1474,66 @@
                     <Setter TargetName="TabNameText" Property="Foreground" Value="{DynamicResource AccentTextBrush}" />
                     <Setter TargetName="TabCountBadge" Property="Background" Value="{DynamicResource AccentPrimaryBrush}" />
                     <Setter TargetName="TabCountText" Property="Foreground" Value="{DynamicResource AccentForegroundBrush}" />
+                    <DataTrigger.EnterActions>
+                        <BeginStoryboard>
+                            <Storyboard>
+                                <DoubleAnimation Storyboard.TargetName="TabDragGlow" Storyboard.TargetProperty="Opacity" To="0.6" Duration="0:0:0.11">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                                <DoubleAnimation Storyboard.TargetName="TabBorder" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleX)" To="1.03" Duration="0:0:0.11">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                                <DoubleAnimation Storyboard.TargetName="TabBorder" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleY)" To="1.03" Duration="0:0:0.11">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                            </Storyboard>
+                        </BeginStoryboard>
+                    </DataTrigger.EnterActions>
+                    <DataTrigger.ExitActions>
+                        <BeginStoryboard>
+                            <Storyboard>
+                                <DoubleAnimation Storyboard.TargetName="TabDragGlow" Storyboard.TargetProperty="Opacity" To="0.0" Duration="0:0:0.11" FillBehavior="Stop" />
+                                <DoubleAnimation Storyboard.TargetName="TabBorder" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleX)" To="1.0" Duration="0:0:0.11" FillBehavior="Stop">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                                <DoubleAnimation Storyboard.TargetName="TabBorder" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleY)" To="1.0" Duration="0:0:0.11" FillBehavior="Stop">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                            </Storyboard>
+                        </BeginStoryboard>
+                    </DataTrigger.ExitActions>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsDropSuccessPulse}" Value="True">
+                    <Setter TargetName="TabBorder" Property="BorderBrush" Value="{DynamicResource AccentTextBrush}" />
+                    <Setter TargetName="TabBorder" Property="BorderThickness" Value="2" />
+                    <Setter TargetName="TabBorder" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                    <Setter TargetName="TabNameText" Property="Foreground" Value="{DynamicResource AccentTextBrush}" />
+                    <Setter TargetName="TabCountBadge" Property="Background" Value="{DynamicResource AccentPrimaryBrush}" />
+                    <Setter TargetName="TabCountText" Property="Foreground" Value="{DynamicResource AccentForegroundBrush}" />
+                    <DataTrigger.EnterActions>
+                        <BeginStoryboard>
+                            <Storyboard>
+                                <DoubleAnimationUsingKeyFrames Storyboard.TargetName="TabBorder" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[1].(ScaleTransform.ScaleX)" FillBehavior="Stop">
+                                    <LinearDoubleKeyFrame KeyTime="0:0:0.00" Value="1.0" />
+                                    <EasingDoubleKeyFrame KeyTime="0:0:0.11" Value="1.045">
+                                        <EasingDoubleKeyFrame.EasingFunction><CubicEase EasingMode="EaseOut" /></EasingDoubleKeyFrame.EasingFunction>
+                                    </EasingDoubleKeyFrame>
+                                    <EasingDoubleKeyFrame KeyTime="0:0:0.32" Value="1.0">
+                                        <EasingDoubleKeyFrame.EasingFunction><CubicEase EasingMode="EaseInOut" /></EasingDoubleKeyFrame.EasingFunction>
+                                    </EasingDoubleKeyFrame>
+                                </DoubleAnimationUsingKeyFrames>
+                                <DoubleAnimationUsingKeyFrames Storyboard.TargetName="TabBorder" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[1].(ScaleTransform.ScaleY)" FillBehavior="Stop">
+                                    <LinearDoubleKeyFrame KeyTime="0:0:0.00" Value="1.0" />
+                                    <EasingDoubleKeyFrame KeyTime="0:0:0.11" Value="1.045">
+                                        <EasingDoubleKeyFrame.EasingFunction><CubicEase EasingMode="EaseOut" /></EasingDoubleKeyFrame.EasingFunction>
+                                    </EasingDoubleKeyFrame>
+                                    <EasingDoubleKeyFrame KeyTime="0:0:0.32" Value="1.0">
+                                        <EasingDoubleKeyFrame.EasingFunction><CubicEase EasingMode="EaseInOut" /></EasingDoubleKeyFrame.EasingFunction>
+                                    </EasingDoubleKeyFrame>
+                                </DoubleAnimationUsingKeyFrames>
+                            </Storyboard>
+                        </BeginStoryboard>
+                    </DataTrigger.EnterActions>
                 </DataTrigger>
             </DataTemplate.Triggers>
         </DataTemplate>
@@ -1145,12 +1557,30 @@
                       DragOver="OnLibraryTabDragOver"
                       DragLeave="OnLibraryTabDragLeave"
                       Drop="OnLibraryTabDrop">
+                    <Border x:Name="TabDragGlow"
+                            Margin="-1.5"
+                            CornerRadius="8.5"
+                            BorderBrush="{DynamicResource AccentTextBrush}"
+                            BorderThickness="2"
+                            Opacity="0"
+                            IsHitTestVisible="False">
+                        <Border.Effect>
+                            <BlurEffect Radius="6" />
+                        </Border.Effect>
+                    </Border>
                     <Border x:Name="TabBorder"
+                            RenderTransformOrigin="0.5,0.5"
                             Background="Transparent"
                             BorderBrush="Transparent"
                             BorderThickness="1"
                             CornerRadius="7"
                             Padding="11,7.5,9,7.5">
+                        <Border.RenderTransform>
+                            <TransformGroup>
+                                <ScaleTransform ScaleX="1" ScaleY="1" />
+                                <ScaleTransform ScaleX="1" ScaleY="1" />
+                            </TransformGroup>
+                        </Border.RenderTransform>
                         <DockPanel>
                             <Border x:Name="TabCountBadge"
                                     DockPanel.Dock="Right"
@@ -1219,6 +1649,66 @@
                     <Setter TargetName="TabNameText" Property="Foreground" Value="{DynamicResource AccentTextBrush}" />
                     <Setter TargetName="TabCountBadge" Property="Background" Value="{DynamicResource AccentPrimaryBrush}" />
                     <Setter TargetName="TabCountText" Property="Foreground" Value="{DynamicResource AccentForegroundBrush}" />
+                    <DataTrigger.EnterActions>
+                        <BeginStoryboard>
+                            <Storyboard>
+                                <DoubleAnimation Storyboard.TargetName="TabDragGlow" Storyboard.TargetProperty="Opacity" To="0.6" Duration="0:0:0.11">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                                <DoubleAnimation Storyboard.TargetName="TabBorder" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleX)" To="1.03" Duration="0:0:0.11">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                                <DoubleAnimation Storyboard.TargetName="TabBorder" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleY)" To="1.03" Duration="0:0:0.11">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                            </Storyboard>
+                        </BeginStoryboard>
+                    </DataTrigger.EnterActions>
+                    <DataTrigger.ExitActions>
+                        <BeginStoryboard>
+                            <Storyboard>
+                                <DoubleAnimation Storyboard.TargetName="TabDragGlow" Storyboard.TargetProperty="Opacity" To="0.0" Duration="0:0:0.11" FillBehavior="Stop" />
+                                <DoubleAnimation Storyboard.TargetName="TabBorder" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleX)" To="1.0" Duration="0:0:0.11" FillBehavior="Stop">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                                <DoubleAnimation Storyboard.TargetName="TabBorder" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleY)" To="1.0" Duration="0:0:0.11" FillBehavior="Stop">
+                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                            </Storyboard>
+                        </BeginStoryboard>
+                    </DataTrigger.ExitActions>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsDropSuccessPulse}" Value="True">
+                    <Setter TargetName="TabBorder" Property="BorderBrush" Value="{DynamicResource AccentTextBrush}" />
+                    <Setter TargetName="TabBorder" Property="BorderThickness" Value="2" />
+                    <Setter TargetName="TabBorder" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                    <Setter TargetName="TabNameText" Property="Foreground" Value="{DynamicResource AccentTextBrush}" />
+                    <Setter TargetName="TabCountBadge" Property="Background" Value="{DynamicResource AccentPrimaryBrush}" />
+                    <Setter TargetName="TabCountText" Property="Foreground" Value="{DynamicResource AccentForegroundBrush}" />
+                    <DataTrigger.EnterActions>
+                        <BeginStoryboard>
+                            <Storyboard>
+                                <DoubleAnimationUsingKeyFrames Storyboard.TargetName="TabBorder" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[1].(ScaleTransform.ScaleX)" FillBehavior="Stop">
+                                    <LinearDoubleKeyFrame KeyTime="0:0:0.00" Value="1.0" />
+                                    <EasingDoubleKeyFrame KeyTime="0:0:0.11" Value="1.045">
+                                        <EasingDoubleKeyFrame.EasingFunction><CubicEase EasingMode="EaseOut" /></EasingDoubleKeyFrame.EasingFunction>
+                                    </EasingDoubleKeyFrame>
+                                    <EasingDoubleKeyFrame KeyTime="0:0:0.32" Value="1.0">
+                                        <EasingDoubleKeyFrame.EasingFunction><CubicEase EasingMode="EaseInOut" /></EasingDoubleKeyFrame.EasingFunction>
+                                    </EasingDoubleKeyFrame>
+                                </DoubleAnimationUsingKeyFrames>
+                                <DoubleAnimationUsingKeyFrames Storyboard.TargetName="TabBorder" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[1].(ScaleTransform.ScaleY)" FillBehavior="Stop">
+                                    <LinearDoubleKeyFrame KeyTime="0:0:0.00" Value="1.0" />
+                                    <EasingDoubleKeyFrame KeyTime="0:0:0.11" Value="1.045">
+                                        <EasingDoubleKeyFrame.EasingFunction><CubicEase EasingMode="EaseOut" /></EasingDoubleKeyFrame.EasingFunction>
+                                    </EasingDoubleKeyFrame>
+                                    <EasingDoubleKeyFrame KeyTime="0:0:0.32" Value="1.0">
+                                        <EasingDoubleKeyFrame.EasingFunction><CubicEase EasingMode="EaseInOut" /></EasingDoubleKeyFrame.EasingFunction>
+                                    </EasingDoubleKeyFrame>
+                                </DoubleAnimationUsingKeyFrames>
+                            </Storyboard>
+                        </BeginStoryboard>
+                    </DataTrigger.EnterActions>
                 </DataTrigger>
             </DataTemplate.Triggers>
         </DataTemplate>
@@ -2373,5 +2863,152 @@
                 </Border>
             </Grid>
         </infra:AutomationGroupControl>
+
+        <!-- REAL-TIME 60FPS FLOATING CARD DRAG GHOST OVERLAY (Strictly IsHitTestVisible=False, Never Interferes with Drop Hit-Testing!) -->
+        <Canvas x:Name="DragGhostCanvas"
+                Panel.ZIndex="90"
+                IsHitTestVisible="False"
+                ClipToBounds="True">
+            <Grid x:Name="CardDragGhost"
+                  Visibility="{Binding IsCardDragGhostVisible, Converter={StaticResource BoolToVis}}"
+                  IsHitTestVisible="False"
+                  MinWidth="196"
+                  MaxWidth="260"
+                  RenderTransformOrigin="0.5,0.5"
+                  SizeChanged="OnCardDragGhostSizeChanged"
+                  automation:AutomationProperties.AutomationId="CardDragGhost"
+                  automation:AutomationProperties.Name="Dragged Card Preview">
+                <Grid.RenderTransform>
+                    <TransformGroup>
+                        <ScaleTransform x:Name="DragGhostScaleTransform" ScaleX="1" ScaleY="1" />
+                        <RotateTransform Angle="-1.8" />
+                        <TranslateTransform x:Name="DragGhostTransform" X="0" Y="0" />
+                    </TransformGroup>
+                </Grid.RenderTransform>
+                <Grid.Style>
+                    <Style TargetType="Grid">
+                        <Setter Property="Opacity" Value="0.94" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding DragGhostHasValidTarget}" Value="True">
+                                <Setter Property="Opacity" Value="0.97" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Grid.Style>
+
+                <!-- Multi-Card Stacked Cartridge Back Layer (offset (5, 5), visible when DraggedCardCount > 1) -->
+                <Border x:Name="DragGhostStackBackCard"
+                        Visibility="{Binding HasMultipleDraggedCards, Converter={StaticResource BoolToVis}}"
+                        Background="{DynamicResource SurfaceBrush}"
+                        BorderBrush="{DynamicResource BorderStrongBrush}"
+                        BorderThickness="1"
+                        CornerRadius="10"
+                        Margin="5,5,-5,-5"
+                        IsHitTestVisible="False" />
+
+                <!-- Primary Lifted Tactile Cartridge Ghost -->
+                <Border Background="{DynamicResource CardBackgroundBrush}"
+                        BorderThickness="1.5,1.5,1.5,3"
+                        CornerRadius="10"
+                        Padding="11,9,11,9"
+                        IsHitTestVisible="False">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="BorderBrush" Value="{DynamicResource ForegroundVariantBrush}" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding DragGhostHasValidTarget}" Value="True">
+                                    <Setter Property="BorderBrush" Value="{DynamicResource AccentTextBrush}" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <Border.Effect>
+                        <DropShadowEffect BlurRadius="18" ShadowDepth="7" Direction="270" Opacity="0.30" Color="#000000" />
+                    </Border.Effect>
+                    <StackPanel IsHitTestVisible="False">
+                        <!-- Top Strip: Rapid ID/Alias Pill + Multi-Card Count Badge (×2 / ×3) -->
+                        <DockPanel Margin="0,0,0,5">
+                            <Border x:Name="DragGhostCountBadge"
+                                    DockPanel.Dock="Right"
+                                    Visibility="{Binding HasMultipleDraggedCards, Converter={StaticResource BoolToVis}}"
+                                    Background="{DynamicResource AccentPrimaryBrush}"
+                                    CornerRadius="5"
+                                    Padding="6.5,1"
+                                    Margin="6,0,0,0"
+                                    VerticalAlignment="Center">
+                                <TextBlock x:Name="DragGhostCountBadgeText"
+                                           Text="{Binding DraggedCardCountBadgeText}"
+                                           FontFamily="{StaticResource MonoFontFamily}"
+                                           Typography.NumeralAlignment="Tabular"
+                                           FontSize="10.5"
+                                           FontWeight="Bold"
+                                           Foreground="{DynamicResource AccentForegroundBrush}" />
+                            </Border>
+
+                            <Border HorizontalAlignment="Left"
+                                    Background="{DynamicResource AccentSoftBrush}"
+                                    BorderBrush="{DynamicResource AccentBorderBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="4"
+                                    Padding="6,1"
+                                    VerticalAlignment="Center">
+                                <TextBlock Text="{Binding DragGhostPrimaryBadge}"
+                                           FontFamily="{StaticResource MonoFontFamily}"
+                                           FontSize="10.5"
+                                           FontWeight="Bold"
+                                           MaxWidth="156"
+                                           TextTrimming="CharacterEllipsis"
+                                           Foreground="{DynamicResource AccentTextBrush}" />
+                            </Border>
+                        </DockPanel>
+
+                        <!-- Single-Line Dragged Card Preview -->
+                        <TextBlock Text="{Binding DragGhostPreviewText}"
+                                   FontSize="12"
+                                   FontWeight="Medium"
+                                   Foreground="{DynamicResource ForegroundBrush}"
+                                   TextTrimming="CharacterEllipsis"
+                                   MaxWidth="234"
+                                   Margin="0,0,0,7" />
+
+                        <!-- Live Target Action Pill -->
+                        <Border x:Name="DragGhostActionPill"
+                                CornerRadius="5"
+                                Padding="7,3"
+                                BorderThickness="1">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+                                    <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding DragGhostHasValidTarget}" Value="True">
+                                            <Setter Property="Background" Value="{DynamicResource AccentPrimaryBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource AccentPrimaryBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <TextBlock x:Name="DragGhostActionHintText"
+                                       Text="{Binding DragGhostActionHint}"
+                                       FontSize="10.5"
+                                       FontWeight="SemiBold"
+                                       TextTrimming="CharacterEllipsis"
+                                       MaxWidth="220">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Foreground" Value="{DynamicResource ForegroundSecondaryBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding DragGhostHasValidTarget}" Value="True">
+                                                <Setter Property="Foreground" Value="{DynamicResource AccentForegroundBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </Border>
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Canvas>
     </Grid>
 </Window>

@@ -276,4 +276,7 @@
     <sys:String x:Key="Str.Toast.PasteEmptyClipboard">剪贴板暂无可粘贴的内容</sys:String>
     <sys:String x:Key="Str.Toast.PastedToLibrary">已从剪贴板粘贴到「{0}」</sys:String>
     <sys:String x:Key="Str.Toast.PastedFilesToLibrary">已从剪贴板粘贴 {0} 个文件到「{1}」</sys:String>
+    <sys:String x:Key="Str.Drag.HintMoveToLibrary">➜ 移入「{0}」</sys:String>
+    <sys:String x:Key="Str.Drag.HintInsertHere">⇅ 插入此处</sys:String>
+    <sys:String x:Key="Str.Drag.HintDefault">拖到目标分组或卡片间</sys:String>
 </ResourceDictionary>

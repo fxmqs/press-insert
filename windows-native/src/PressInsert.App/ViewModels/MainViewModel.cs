@@ -47,6 +47,15 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private bool _isSwapMode;
     private string _swapBannerText = string.Empty;
     private bool _isFileDragOver;
+    private bool _isCardDragGhostVisible;
+    private int _draggedCardCount;
+    private string _dragGhostPrimaryBadge = string.Empty;
+    private string _dragGhostPreviewText = string.Empty;
+    private string _dragGhostActionHint = string.Empty;
+    private bool _dragGhostHasValidTarget;
+    private Dictionary<long, (long LibraryId, bool IsStarred)>? _activeDragCardMeta;
+    private DispatcherTimer? _libraryDropPulseTimer;
+    private DispatcherTimer? _cardLandingHighlightTimer;
     private AppLayoutMode _layoutMode = AppLayoutMode.SingleColumn;
     private double _windowWidth = 800.0;
     private double _selectionDockHeight;
@@ -290,6 +299,53 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     }
 
     public string DropTargetLibraryTitle => _loc.Format("Str.Drop.Title", SelectedLibrary?.DisplayName ?? string.Empty);
+
+    public bool IsCardDragGhostVisible
+    {
+        get => _isCardDragGhostVisible;
+        private set => SetProperty(ref _isCardDragGhostVisible, value);
+    }
+
+    public int DraggedCardCount
+    {
+        get => _draggedCardCount;
+        private set
+        {
+            if (SetProperty(ref _draggedCardCount, value))
+            {
+                OnPropertyChanged(nameof(HasMultipleDraggedCards));
+                OnPropertyChanged(nameof(DraggedCardCountBadgeText));
+            }
+        }
+    }
+
+    public bool HasMultipleDraggedCards => _draggedCardCount > 1;
+
+    public string DraggedCardCountBadgeText => $"×{_draggedCardCount}";
+
+    public string DragGhostPrimaryBadge
+    {
+        get => _dragGhostPrimaryBadge;
+        private set => SetProperty(ref _dragGhostPrimaryBadge, value);
+    }
+
+    public string DragGhostPreviewText
+    {
+        get => _dragGhostPreviewText;
+        private set => SetProperty(ref _dragGhostPreviewText, value);
+    }
+
+    public string DragGhostActionHint
+    {
+        get => _dragGhostActionHint;
+        private set => SetProperty(ref _dragGhostActionHint, value);
+    }
+
+    public bool DragGhostHasValidTarget
+    {
+        get => _dragGhostHasValidTarget;
+        private set => SetProperty(ref _dragGhostHasValidTarget, value);
+    }
 
     public bool IsSelectionDockVisible => SelectedCount >= 1 && !IsSwapMode;
 
@@ -1371,12 +1427,22 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         return selected.Count > 0 ? selected[0] : null;
     }
 
-    public void BeginCardDrag(IReadOnlyList<long> draggedIds)
+    public void BeginCardDrag(IReadOnlyList<long> draggedIds) => BeginCardDragVisual(draggedIds);
+
+    public void BeginCardDragVisual(IReadOnlyList<long> draggedIds)
     {
+        if (draggedIds is null || draggedIds.Count == 0)
+        {
+            EndCardDragVisual();
+            return;
+        }
+
         var dragSet = new HashSet<long>(draggedIds);
+        var visibleById = new Dictionary<long, ContentCardViewModel>(ActiveVisibleList.Count);
         foreach (var card in ActiveVisibleList)
         {
-            card.IsDragging = dragSet.Contains(card.Id);
+            visibleById[card.Id] = card;
+            card.IsDraggingSource = dragSet.Contains(card.Id);
             card.IsDropInsertBefore = false;
             card.IsDropInsertAfter = false;
         }
@@ -1384,6 +1450,78 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             tab.IsDragOverTarget = false;
         }
+
+        // Cache dragged cards' (LibraryId, IsStarred) once at drag start so 60fps DragOver stays O(K) with 0 DB queries.
+        var dragMeta = new Dictionary<long, (long LibraryId, bool IsStarred)>(dragSet.Count);
+        foreach (var id in dragSet)
+        {
+            if (visibleById.TryGetValue(id, out var visibleCard))
+            {
+                dragMeta[id] = (visibleCard.LibraryId, visibleCard.IsStarred);
+            }
+            else
+            {
+                var rec = _services.Database.GetContent(id);
+                if (rec is not null)
+                {
+                    dragMeta[id] = (rec.LibraryId, rec.IsStarred);
+                }
+            }
+        }
+        _activeDragCardMeta = dragMeta;
+
+        var primaryCard = visibleById.TryGetValue(draggedIds[0], out var foundPrimary) ? foundPrimary : null;
+        if (primaryCard is not null)
+        {
+            DragGhostPrimaryBadge = primaryCard.HasRapidAlias
+                ? primaryCard.DirectTriggerSyntax
+                : $"#{primaryCard.RapidId}";
+            DragGhostPreviewText = FormatSingleLineGhostPreview(primaryCard.PrimaryPreviewText);
+        }
+        else
+        {
+            var rec = _services.Database.GetContent(draggedIds[0]);
+            if (rec is not null)
+            {
+                DragGhostPrimaryBadge = !string.IsNullOrWhiteSpace(rec.RapidAlias)
+                    ? $"--{rec.RapidAlias}"
+                    : $"#{rec.RapidId}";
+                var raw = rec.ContentType switch
+                {
+                    ContentType.Url => rec.UrlValue ?? rec.TextValue ?? string.Empty,
+                    ContentType.File => string.IsNullOrWhiteSpace(rec.FilePath) ? "(file)" : Path.GetFileName(rec.FilePath),
+                    _ => rec.TextValue ?? string.Empty,
+                };
+                DragGhostPreviewText = FormatSingleLineGhostPreview(raw);
+            }
+            else
+            {
+                DragGhostPrimaryBadge = $"#{draggedIds[0]}";
+                DragGhostPreviewText = string.Empty;
+            }
+        }
+
+        DraggedCardCount = draggedIds.Count;
+        DragGhostHasValidTarget = false;
+        DragGhostActionHint = _loc.Get("Str.Drag.HintDefault");
+        IsCardDragGhostVisible = true;
+    }
+
+    public void SetCardDragGhostTemporarilyHidden(bool hidden)
+    {
+        if (hidden)
+        {
+            IsCardDragGhostVisible = false;
+        }
+        else if (_draggedCardCount > 0)
+        {
+            IsCardDragGhostVisible = true;
+        }
+    }
+
+    public void EndCardDragVisual()
+    {
+        ClearAllDragVisualStates();
     }
 
     public void SetLibraryDropHighlight(LibraryTabViewModel? targetLibrary)
@@ -1396,6 +1534,20 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         foreach (var tab in Libraries)
         {
             tab.IsDragOverTarget = targetLibrary is not null && tab.Id == targetLibrary.Id;
+        }
+
+        if (targetLibrary is not null)
+        {
+            DragGhostHasValidTarget = true;
+            DragGhostActionHint = _loc.Format("Str.Drag.HintMoveToLibrary", targetLibrary.DisplayName);
+        }
+        else
+        {
+            DragGhostHasValidTarget = false;
+            if (IsCardDragGhostVisible)
+            {
+                DragGhostActionHint = _loc.Get("Str.Drag.HintDefault");
+            }
         }
     }
 
@@ -1418,6 +1570,20 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 card.IsDropInsertAfter = false;
             }
         }
+
+        if (targetCard is not null)
+        {
+            DragGhostHasValidTarget = true;
+            DragGhostActionHint = _loc.Get("Str.Drag.HintInsertHere");
+        }
+        else
+        {
+            DragGhostHasValidTarget = false;
+            if (IsCardDragGhostVisible)
+            {
+                DragGhostActionHint = _loc.Get("Str.Drag.HintDefault");
+            }
+        }
     }
 
     public void ClearDragTargetVisualStates()
@@ -1431,37 +1597,184 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             card.IsDropInsertBefore = false;
             card.IsDropInsertAfter = false;
         }
+        DragGhostHasValidTarget = false;
+        if (IsCardDragGhostVisible)
+        {
+            DragGhostActionHint = _loc.Get("Str.Drag.HintDefault");
+        }
     }
 
     public void ClearAllDragVisualStates()
     {
-        ClearDragTargetVisualStates();
+        foreach (var tab in Libraries)
+        {
+            tab.IsDragOverTarget = false;
+        }
         foreach (var card in ActiveVisibleList)
         {
-            card.IsDragging = false;
+            card.IsDropInsertBefore = false;
+            card.IsDropInsertAfter = false;
+            card.IsDraggingSource = false;
         }
+
+        _activeDragCardMeta = null;
+        IsCardDragGhostVisible = false;
+        DraggedCardCount = 0;
+        DragGhostHasValidTarget = false;
+        DragGhostActionHint = string.Empty;
+        DragGhostPrimaryBadge = string.Empty;
+        DragGhostPreviewText = string.Empty;
+    }
+
+    public void TriggerLibraryDropSuccessPulse(long targetLibraryId)
+    {
+        _libraryDropPulseTimer?.Stop();
+        _libraryDropPulseTimer = null;
+
+        LibraryTabViewModel? pulsedTab = null;
+        foreach (var tab in Libraries)
+        {
+            var isTarget = tab.Id == targetLibraryId;
+            tab.IsDropSuccessPulse = isTarget;
+            if (isTarget)
+            {
+                pulsedTab = tab;
+            }
+        }
+
+        if (pulsedTab is null) return;
+
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.HasShutdownStarted) return;
+
+        var timer = new DispatcherTimer(DispatcherPriority.Normal, dispatcher)
+        {
+            Interval = TimeSpan.FromMilliseconds(320),
+        };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            pulsedTab.IsDropSuccessPulse = false;
+            if (ReferenceEquals(_libraryDropPulseTimer, timer))
+            {
+                _libraryDropPulseTimer = null;
+            }
+        };
+        _libraryDropPulseTimer = timer;
+        timer.Start();
+    }
+
+    public void TriggerCardDropLandingHighlight(IReadOnlyCollection<long> movedCardIds)
+    {
+        _cardLandingHighlightTimer?.Stop();
+        _cardLandingHighlightTimer = null;
+
+        if (movedCardIds is null || movedCardIds.Count == 0) return;
+
+        var highlightedCards = new List<ContentCardViewModel>();
+        foreach (var card in ActiveVisibleList)
+        {
+            var isMoved = movedCardIds.Contains(card.Id);
+            card.IsDropLandingHighlight = isMoved;
+            if (isMoved)
+            {
+                highlightedCards.Add(card);
+            }
+        }
+
+        if (highlightedCards.Count == 0) return;
+
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.HasShutdownStarted) return;
+
+        var timer = new DispatcherTimer(DispatcherPriority.Normal, dispatcher)
+        {
+            Interval = TimeSpan.FromMilliseconds(360),
+        };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            foreach (var c in highlightedCards)
+            {
+                c.IsDropLandingHighlight = false;
+            }
+            if (ReferenceEquals(_cardLandingHighlightTimer, timer))
+            {
+                _cardLandingHighlightTimer = null;
+            }
+        };
+        _cardLandingHighlightTimer = timer;
+        timer.Start();
+    }
+
+    private static string FormatSingleLineGhostPreview(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+        var collapsed = string.Join(" ", raw.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        return collapsed.Length > 64 ? collapsed[..64] + "…" : collapsed;
     }
 
     public bool CanDropCardsOnLibrary(IReadOnlyList<long> contentIds, LibraryTabViewModel? targetLibrary)
     {
         if (contentIds is null || contentIds.Count == 0 || targetLibrary is null) return false;
 
+        // Hot path during active 60fps drag: O(K) against pre-cached drag metadata with zero dictionary rebuilds and zero DB calls.
+        var cache = _activeDragCardMeta;
+        if (cache is not null && cache.Count > 0)
+        {
+            var seenCached = new HashSet<long>();
+            var cachedTransferCount = 0;
+            var allHit = true;
+            foreach (var id in contentIds)
+            {
+                if (!seenCached.Add(id)) continue;
+                if (cache.TryGetValue(id, out var meta))
+                {
+                    if (meta.LibraryId != targetLibrary.Id)
+                    {
+                        cachedTransferCount++;
+                    }
+                }
+                else
+                {
+                    allHit = false;
+                    break;
+                }
+            }
+
+            if (allHit)
+            {
+                return cachedTransferCount > 0 &&
+                       (targetLibrary.ItemCount + cachedTransferCount <= PressInsertConstants.MaxLibraryContentItems);
+            }
+        }
+
         var visibleById = ActiveVisibleList.ToDictionary(c => c.Id);
+        var seen = new HashSet<long>();
+        var transferableCount = 0;
+
         foreach (var id in contentIds)
         {
+            if (!seen.Add(id)) continue;
+
             if (visibleById.TryGetValue(id, out var visibleCard))
             {
-                if (visibleCard.LibraryId != targetLibrary.Id) return true;
+                if (visibleCard.LibraryId != targetLibrary.Id)
+                {
+                    transferableCount++;
+                }
                 continue;
             }
 
             var rec = _services.Database.GetContent(id);
             if (rec is not null && rec.LibraryId != targetLibrary.Id)
             {
-                return true;
+                transferableCount++;
             }
         }
-        return false;
+
+        return transferableCount > 0 &&
+               (targetLibrary.ItemCount + transferableCount <= PressInsertConstants.MaxLibraryContentItems);
     }
 
     public int TransferCardsToLibrary(IReadOnlyList<long> contentIds, LibraryTabViewModel? targetLibrary)
@@ -1539,6 +1852,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             ReloadLibrariesAndContents(SelectedLibrary?.Id);
             if (actualMoved > 0)
             {
+                TriggerLibraryDropSuccessPulse(targetLibrary.Id);
                 _sound.PlaySuccess();
                 ShowToast(_loc.Format("Str.Toast.CardsMovedToLibrary", actualMoved, targetLibrary.DisplayName), ToastSeverity.Success);
             }
@@ -1573,6 +1887,29 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         if (draggedSet.Contains(targetCard.Id))
         {
             return false;
+        }
+
+        // Hot path during active 60fps drag: O(K) against pre-cached metadata with zero DB queries.
+        var cache = _activeDragCardMeta;
+        if (cache is not null && cache.Count > 0)
+        {
+            var allHit = true;
+            foreach (var id in draggedSet)
+            {
+                if (cache.TryGetValue(id, out var meta))
+                {
+                    if (meta.LibraryId != targetCard.LibraryId || meta.IsStarred != targetCard.IsStarred)
+                    {
+                        return false;
+                    }
+                }
+                else
+                {
+                    allHit = false;
+                    break;
+                }
+            }
+            if (allHit) return true;
         }
 
         var visibleById = ActiveVisibleList.ToDictionary(c => c.Id);
@@ -1649,6 +1986,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         CancelSwapMode();
         ClearAllDragVisualStates();
         RefreshActiveList();
+        TriggerCardDropLandingHighlight(movingItems.Select(m => m.Id).ToHashSet());
         _sound.PlaySuccess();
         ShowToast(_loc.Format("Str.Swap.Moved", movingItems.Count), ToastSeverity.Success);
         return true;
@@ -2729,6 +3067,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        _libraryDropPulseTimer?.Stop();
+        _libraryDropPulseTimer = null;
+        _cardLandingHighlightTimer?.Stop();
+        _cardLandingHighlightTimer = null;
         _loc.LocaleChanged -= OnLocaleChanged;
         _themeManager.EffectiveThemeChanged -= OnEffectiveThemeChanged;
         _themeManager.EffectiveSkinChanged -= OnEffectiveSkinChanged;

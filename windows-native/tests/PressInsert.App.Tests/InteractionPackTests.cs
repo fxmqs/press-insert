@@ -906,7 +906,10 @@ public sealed class InteractionPackTests(WpfStaTestHost host)
                 vm.ReloadLibrariesAndContents(sourceLibId);
                 var destTab = vm.Libraries.Single(l => l.Id == destLibId);
 
-                // Attempting to transfer 2 items into 999-item library (999 + 2 > 1000) must reject cleanly without losing any item
+                // Attempting to transfer 2 items into 999-item library (999 + 2 > 1000) must be rejected on hover AND on drop
+                Assert.False(vm.CanDropCardsOnLibrary([s1.Id, s2.Id], destTab));
+                Assert.True(vm.CanDropCardsOnLibrary([s1.Id], destTab));
+
                 vm.Toasts.Clear();
                 Assert.Equal(0, vm.TransferCardsToLibrary([s1.Id, s2.Id], destTab));
                 Assert.Equal(2, services.Database.GetContents(sourceLibId).Count);
@@ -920,7 +923,29 @@ public sealed class InteractionPackTests(WpfStaTestHost host)
                 Assert.Equal(PressInsertConstants.MaxLibraryContentItems, services.Database.GetContents(destLibId).Count);
                 Assert.Contains(services.Database.GetContents(destLibId), c => c.Id == s1.Id);
 
-                // Now DestLib is full (1000/1000): transferring s2 in zh-CN must reject without silent eviction
+                // Now DestLib is full (1000/1000): live drag hover MUST yield DragDropEffects.None + neutral Ghost hint (M05)
+                destTab = vm.Libraries.Single(l => l.Id == destLibId);
+                Assert.False(vm.CanDropCardsOnLibrary([s2.Id], destTab));
+                var hoverWindow = new MainWindow(vm) { Width = 800, Height = 760, ShowActivated = false };
+                try
+                {
+                    vm.BeginCardDragVisual([s2.Id]);
+                    var fullDragData = new DataObject();
+                    fullDragData.SetData(MainViewModel.CardDragDataFormat, new long[] { s2.Id });
+                    Assert.True(hoverWindow.EvaluateLibraryTabDragOver(destTab, fullDragData, out var fullHoverEffects));
+                    Assert.Equal(DragDropEffects.None, fullHoverEffects);
+                    Assert.False(destTab.IsDragOverTarget);
+                    Assert.False(vm.DragGhostHasValidTarget);
+                    Assert.DoesNotContain("FullDestLib", vm.DragGhostActionHint, StringComparison.Ordinal);
+                    vm.EndCardDragVisual();
+                }
+                finally
+                {
+                    hoverWindow.AllowFinalClose();
+                    hoverWindow.Close();
+                }
+
+                // Transferring s2 in zh-CN must also reject without silent eviction
                 loc.ApplyLocale("zh-CN");
                 vm.Toasts.Clear();
                 destTab = vm.Libraries.Single(l => l.Id == destLibId);
@@ -1219,29 +1244,39 @@ public sealed class InteractionPackTests(WpfStaTestHost host)
                         var item = list.ItemContainerGenerator.ContainerFromIndex(0) as ListBoxItem;
                         Assert.NotNull(item);
 
+                        var dropContainer = FindVisualChildByName<Grid>(item!, "CardDropContainer")!;
+                        var cardRoot = FindVisualChildByName<Border>(item!, "CardRoot")!;
                         var beforeBar = FindVisualChildByName<Border>(item!, "DropInsertBeforeBar")!;
                         var afterBar = FindVisualChildByName<Border>(item!, "DropInsertAfterBar")!;
+                        Assert.True(dropContainer.AllowDrop, $"Stationary CardDropContainer must own AllowDrop in {skin}");
+                        Assert.Equal(DependencyProperty.UnsetValue, cardRoot.ReadLocalValue(UIElement.AllowDropProperty));
+
                         var baselineHeight = item!.ActualHeight;
                         Assert.Equal(0.0, beforeBar.Opacity, precision: 3);
                         Assert.Equal(0.0, afterBar.Opacity, precision: 3);
 
+                        // M02: Verify 0.00 DIP height jitter AND stationary top/bottom 1 DIP hit-test stability under +3/-3 DIP visual nudge
                         card.IsDropInsertBefore = true;
-                        window.UpdateLayout();
-                        WpfStaTestHost.PumpDispatcher();
+                        PumpWithDelay(window, 150);
                         Assert.Equal(baselineHeight, item.ActualHeight, precision: 2);
-                        Assert.Equal(1.0, beforeBar.Opacity, precision: 3);
-                        Assert.Equal(0.0, afterBar.Opacity, precision: 3);
+                        Assert.Equal(1.0, beforeBar.Opacity, precision: 2);
+                        Assert.Equal(0.0, afterBar.Opacity, precision: 2);
+                        AssertHitsInsideDropContainer(dropContainer, new Point(dropContainer.ActualWidth / 2.0, 1.0), $"{skin}/InsertBefore/Top1Dip");
+                        AssertHitsInsideDropContainer(dropContainer, new Point(dropContainer.ActualWidth / 2.0, dropContainer.ActualHeight - 1.0), $"{skin}/InsertBefore/Bottom1Dip");
 
                         card.IsDropInsertBefore = false;
                         card.IsDropInsertAfter = true;
-                        window.UpdateLayout();
-                        WpfStaTestHost.PumpDispatcher();
+                        PumpWithDelay(window, 150);
                         Assert.Equal(baselineHeight, item.ActualHeight, precision: 2);
-                        Assert.Equal(0.0, beforeBar.Opacity, precision: 3);
-                        Assert.Equal(1.0, afterBar.Opacity, precision: 3);
+                        Assert.Equal(0.0, beforeBar.Opacity, precision: 2);
+                        Assert.Equal(1.0, afterBar.Opacity, precision: 2);
+                        AssertHitsInsideDropContainer(dropContainer, new Point(dropContainer.ActualWidth / 2.0, 1.0), $"{skin}/InsertAfter/Top1Dip");
+                        AssertHitsInsideDropContainer(dropContainer, new Point(dropContainer.ActualWidth / 2.0, dropContainer.ActualHeight - 1.0), $"{skin}/InsertAfter/Bottom1Dip");
 
                         card.IsDropInsertAfter = false;
-                        window.UpdateLayout();
+                        PumpWithDelay(window, 150);
+                        Assert.Equal(baselineHeight, item.ActualHeight, precision: 2);
+                        Assert.Equal(0.0, afterBar.Opacity, precision: 2);
                     }
                 }
                 finally
@@ -1412,6 +1447,448 @@ public sealed class InteractionPackTests(WpfStaTestHost host)
                 theme.Dispose();
             }
         });
+    }
+
+    [Fact]
+    public void CardDragGhost_SingleAndMultiStack_LiveTargetHints_HitTestSafe_AndLandingPulses()
+    {
+        host.Run(() =>
+        {
+            using var services = new TestAppServices();
+            var (vm, theme, loc, sound) = CreateVmStack(services, "zh-CN");
+            try
+            {
+                vm.CreateLibrary("Workspace Snippets");
+                var workLibId = vm.SelectedLibrary!.Id;
+                vm.CreateLibrary("AI Prompts");
+                var promptLibId = vm.SelectedLibrary!.Id;
+
+                var c1 = services.Database.CreateContent(new CreateContentRequest(workLibId, ContentType.Text, TextValue: "First tactile snippet\nline two", RapidAlias: "intro_a"));
+                var c2 = services.Database.CreateContent(new CreateContentRequest(workLibId, ContentType.Text, TextValue: "Second tactile snippet", RapidAlias: "tpl_greet"));
+                var c3 = services.Database.CreateContent(new CreateContentRequest(workLibId, ContentType.Text, TextValue: "Third reorder target", RapidAlias: "target_c"));
+                vm.ReloadLibrariesAndContents(workLibId);
+
+                var window = new MainWindow(vm)
+                {
+                    Width = 800,
+                    Height = 760,
+                    WindowStartupLocation = WindowStartupLocation.Manual,
+                    Left = 40,
+                    Top = 40,
+                    ShowActivated = false,
+                };
+
+                try
+                {
+                    window.Show();
+                    WpfStaTestHost.PumpDispatcher();
+
+                    // 1. Hit-test safety: DragGhostCanvas and CardDragGhost MUST NEVER intercept mouse/drop hit-testing
+                    Assert.False(window.DragGhostCanvas.IsHitTestVisible);
+                    Assert.False(window.CardDragGhost.IsHitTestVisible);
+                    Assert.Equal(Visibility.Collapsed, window.CardDragGhost.Visibility);
+
+                    // 2. External FileDrop MUST NEVER display CardDragGhost
+                    var tempFile = Path.Combine(services.TempRoot, "ext-check.txt");
+                    File.WriteAllText(tempFile, "ok");
+                    var extDrop = new DataObject(DataFormats.FileDrop, new[] { tempFile });
+                    Assert.True(window.EvaluateWindowPreviewDrag(extDrop, out _, out _));
+                    Assert.False(vm.IsCardDragGhostVisible);
+                    Assert.Equal(Visibility.Collapsed, window.CardDragGhost.Visibility);
+                    vm.IsFileDragOver = false;
+
+                    // 3. Single-card drag visual: sets IsDraggingSource, hides stacked back card & count badge
+                    var card1 = vm.ContentList.Single(c => c.Id == c1.Id);
+                    var card2 = vm.ContentList.Single(c => c.Id == c2.Id);
+                    var card3 = vm.ContentList.Single(c => c.Id == c3.Id);
+
+                    window.BeginCardDragSessionVisual([c1.Id], new Point(120, 180));
+                    PumpWithDelay(window, 150);
+
+                    Assert.True(vm.IsCardDragGhostVisible);
+                    Assert.Equal(Visibility.Visible, window.CardDragGhost.Visibility);
+                    Assert.True(card1.IsDraggingSource);
+                    Assert.False(card2.IsDraggingSource);
+                    Assert.Equal(1, vm.DraggedCardCount);
+                    Assert.False(vm.HasMultipleDraggedCards);
+                    Assert.Equal(Visibility.Collapsed, window.DragGhostStackBackCard.Visibility);
+                    Assert.Equal("--intro_a", vm.DragGhostPrimaryBadge);
+                    Assert.DoesNotContain('\n', vm.DragGhostPreviewText);
+                    Assert.False(vm.DragGhostHasValidTarget);
+                    Assert.Equal("拖到目标分组或卡片间", vm.DragGhostActionHint);
+                    Assert.Equal(134.0, window.DragGhostTransform.X, precision: 1);
+                    Assert.Equal(194.0, window.DragGhostTransform.Y, precision: 1);
+
+                    // 4. Multi-card drag visual (×2 stacked ghost) + 560x560 first-frame auto re-clamp on CardDragGhost.SizeChanged (M04)
+                    window.Width = 560;
+                    window.Height = 560;
+                    window.UpdateLayout();
+                    WpfStaTestHost.PumpDispatcher();
+                    window.BeginCardDragSessionVisual([c1.Id, c2.Id], new Point(555, 555));
+                    PumpWithDelay(window, 150);
+
+                    Assert.True(card1.IsDraggingSource);
+                    Assert.True(card2.IsDraggingSource);
+                    Assert.False(card3.IsDraggingSource);
+                    Assert.Equal(2, vm.DraggedCardCount);
+                    Assert.True(vm.HasMultipleDraggedCards);
+                    Assert.Equal("×2", vm.DraggedCardCountBadgeText);
+                    Assert.Equal(Visibility.Visible, window.DragGhostStackBackCard.Visibility);
+                    Assert.Equal(Visibility.Visible, window.DragGhostCountBadge.Visibility);
+                    Assert.True(window.CardDragGhost.ActualWidth >= 196.0);
+                    Assert.True(
+                        window.DragGhostTransform.X + window.CardDragGhost.ActualWidth + 14.0 <= window.DragGhostCanvas.ActualWidth + 0.5,
+                        $"560x560 auto re-clamp right overflow: X={window.DragGhostTransform.X:F1}, W={window.CardDragGhost.ActualWidth:F1}, CanvasW={window.DragGhostCanvas.ActualWidth:F1}");
+                    Assert.True(
+                        window.DragGhostTransform.Y + window.CardDragGhost.ActualHeight + 12.0 <= window.DragGhostCanvas.ActualHeight + 0.5,
+                        $"560x560 auto re-clamp bottom overflow: Y={window.DragGhostTransform.Y:F1}, H={window.CardDragGhost.ActualHeight:F1}, CanvasH={window.DragGhostCanvas.ActualHeight:F1}");
+                    window.Width = 800;
+                    window.Height = 760;
+                    window.UpdateLayout();
+                    WpfStaTestHost.PumpDispatcher();
+
+                    // 4B. Leaving window hides Ghost without losing drag state; re-entering restores Ghost smoothly (M03)
+                    var activeDragData = new DataObject();
+                    activeDragData.SetData(MainViewModel.CardDragDataFormat, new long[] { c1.Id, c2.Id });
+                    var promptTab = vm.Libraries.Single(l => l.Id == promptLibId);
+                    vm.SetLibraryDropHighlight(promptTab);
+                    window.HandleWindowDragLeaveAt(new Point(0, 120), activeDragData);
+                    Assert.False(vm.IsCardDragGhostVisible);
+                    Assert.Equal(Visibility.Collapsed, window.CardDragGhost.Visibility);
+                    Assert.False(promptTab.IsDragOverTarget);
+                    Assert.Equal(2, vm.DraggedCardCount);
+                    Assert.True(card1.IsDraggingSource);
+
+                    window.HandleInternalDragCursorMove(new Point(220, 260));
+                    Assert.True(vm.IsCardDragGhostVisible);
+                    Assert.Equal(Visibility.Visible, window.CardDragGhost.Visibility);
+                    Assert.Equal(234.0, window.DragGhostTransform.X, precision: 1);
+                    Assert.Equal(274.0, window.DragGhostTransform.Y, precision: 1);
+
+                    // 5. Live target action hint: Library Tab hover (zh-CN & en) and Reorder slot hover
+                    vm.SetLibraryDropHighlight(promptTab);
+                    Assert.True(promptTab.IsDragOverTarget);
+                    Assert.True(vm.DragGhostHasValidTarget);
+                    Assert.Equal("➜ 移入「AI Prompts」", vm.DragGhostActionHint);
+
+                    vm.SetCardDropIndicator(card3, insertBefore: true);
+                    Assert.False(promptTab.IsDragOverTarget);
+                    Assert.True(card3.IsDropInsertBefore);
+                    Assert.True(vm.DragGhostHasValidTarget);
+                    Assert.Equal("⇅ 插入此处", vm.DragGhostActionHint);
+
+                    loc.ApplyLocale("en");
+                    vm.SetLibraryDropHighlight(promptTab);
+                    Assert.Equal("➜ Move to \"AI Prompts\"", vm.DragGhostActionHint);
+                    vm.SetCardDropIndicator(card3, insertBefore: false);
+                    Assert.Equal("⇅ Insert here", vm.DragGhostActionHint);
+
+                    vm.ClearDragTargetVisualStates();
+                    Assert.False(vm.DragGhostHasValidTarget);
+                    Assert.Equal("Drop on a library or between cards", vm.DragGhostActionHint);
+
+                    // 6. EndCardDragSessionVisual resets ALL flags cleanly
+                    window.EndCardDragSessionVisual();
+                    PumpWithDelay(window, 150);
+                    Assert.False(vm.IsCardDragGhostVisible);
+                    Assert.Equal(Visibility.Collapsed, window.CardDragGhost.Visibility);
+                    Assert.Equal(0, vm.DraggedCardCount);
+                    Assert.All(vm.ContentList, c => Assert.False(c.IsDraggingSource || c.IsDropInsertBefore || c.IsDropInsertAfter));
+                    Assert.All(vm.Libraries, t => Assert.False(t.IsDragOverTarget));
+
+                    // 7. Reorder drop triggers IsDropLandingHighlight on moved card and auto-clears after ~360ms
+                    var reorderData = new DataObject();
+                    reorderData.SetData(MainViewModel.CardDragDataFormat, new long[] { c1.Id });
+                    card3 = vm.ContentList.Single(c => c.Id == c3.Id);
+                    Assert.True(window.ExecuteCardDrop(card3, reorderData, pointerY: 10, cardHeight: 80));
+                    var movedCard1 = vm.ContentList.Single(c => c.Id == c1.Id);
+                    Assert.True(movedCard1.IsDropLandingHighlight);
+                    PumpWithDelay(window, 460);
+                    Assert.False(movedCard1.IsDropLandingHighlight);
+
+                    // 8. Library drop triggers IsDropSuccessPulse on destination tab and auto-clears after ~320ms
+                    var moveData = new DataObject();
+                    moveData.SetData(MainViewModel.CardDragDataFormat, new long[] { c1.Id, c2.Id });
+                    promptTab = vm.Libraries.Single(l => l.Id == promptLibId);
+                    Assert.Equal(2, window.ExecuteLibraryTabDrop(promptTab, moveData));
+                    var refreshedPromptTab = vm.Libraries.Single(l => l.Id == promptLibId);
+                    Assert.True(refreshedPromptTab.IsDropSuccessPulse);
+                    PumpWithDelay(window, 420);
+                    Assert.False(refreshedPromptTab.IsDropSuccessPulse);
+                }
+                finally
+                {
+                    window.AllowFinalClose();
+                    window.Close();
+                }
+            }
+            finally
+            {
+                vm.Dispose();
+                sound.Dispose();
+                theme.Dispose();
+            }
+        });
+    }
+
+    [Fact]
+    public void CardDragGhost_MeetsWcagAAContrastAcrossAll6SkinThemeStates()
+    {
+        host.Run(() =>
+        {
+            using var services = new TestAppServices();
+            var (vm, theme, _, sound) = CreateVmStack(services, "en");
+            try
+            {
+                foreach (var skin in new[] { AppSkin.Original, AppSkin.Juice1, AppSkin.Gestalt })
+                {
+                    foreach (var mode in new[] { AppThemeMode.Light, AppThemeMode.Dark })
+                    {
+                        theme.Apply(mode, skin);
+                        var appBg = ((SolidColorBrush)Application.Current.FindResource("AppBackgroundBrush")).Color;
+                        var cardBg = ((SolidColorBrush)Application.Current.FindResource("CardBackgroundBrush")).Color;
+                        var surface = ((SolidColorBrush)Application.Current.FindResource("SurfaceBrush")).Color;
+                        var fg = ((SolidColorBrush)Application.Current.FindResource("ForegroundBrush")).Color;
+                        var fgSec = ((SolidColorBrush)Application.Current.FindResource("ForegroundSecondaryBrush")).Color;
+                        var fgVar = ((SolidColorBrush)Application.Current.FindResource("ForegroundVariantBrush")).Color;
+                        var accentPrimary = ((SolidColorBrush)Application.Current.FindResource("AccentPrimaryBrush")).Color;
+                        var accentFg = ((SolidColorBrush)Application.Current.FindResource("AccentForegroundBrush")).Color;
+                        var accentSoft = ((SolidColorBrush)Application.Current.FindResource("AccentSoftBrush")).Color;
+                        var accentText = ((SolidColorBrush)Application.Current.FindResource("AccentTextBrush")).Color;
+
+                        // M01: Exhaustive 96/96 WCAG AA text contrast matrix:
+                        // 2 states (Valid=0.97, Neutral=0.94) × 4 text slots (Preview, PrimaryBadge, CountBadge ×2, ActionPill) × 6 Skin×Theme × 2 backdrops
+                        foreach (var backdrop in new[] { appBg, cardBg })
+                        {
+                            // State A: Valid-target ghost (Group Opacity = 0.97)
+                            var validCardBg = CompositeOver(cardBg, backdrop, 0.97);
+                            var validPreviewFg = CompositeOver(fg, backdrop, 0.97);
+                            var validBadgeBg = CompositeOver(accentSoft, backdrop, 0.97);
+                            var validBadgeFg = CompositeOver(accentText, backdrop, 0.97);
+                            var validCountBg = CompositeOver(accentPrimary, backdrop, 0.97);
+                            var validCountFg = CompositeOver(accentFg, backdrop, 0.97);
+                            var validPillBg = CompositeOver(accentPrimary, backdrop, 0.97);
+                            var validPillFg = CompositeOver(accentFg, backdrop, 0.97);
+                            var validBorder = CompositeOver(accentText, backdrop, 0.97);
+
+                            Assert.True(ComputeWcagContrast(validPreviewFg, validCardBg) >= 4.5, $"Valid ghost preview contrast < 4.5 in {skin}/{mode}");
+                            Assert.True(ComputeWcagContrast(validBadgeFg, validBadgeBg) >= 4.5, $"Valid ghost badge contrast < 4.5 in {skin}/{mode}");
+                            Assert.True(ComputeWcagContrast(validCountFg, validCountBg) >= 4.5, $"Valid ghost count badge contrast < 4.5 in {skin}/{mode}");
+                            Assert.True(ComputeWcagContrast(validPillFg, validPillBg) >= 4.5, $"Valid ghost action pill contrast < 4.5 in {skin}/{mode}");
+                            Assert.True(ComputeWcagContrast(validBorder, backdrop) >= 3.0, $"Valid ghost border contrast < 3.0 in {skin}/{mode}");
+
+                            // State B: Neutral floating ghost (Group Opacity = 0.94)
+                            var neutralCardBg = CompositeOver(cardBg, backdrop, 0.94);
+                            var neutralPreviewFg = CompositeOver(fg, backdrop, 0.94);
+                            var neutralBadgeBg = CompositeOver(accentSoft, backdrop, 0.94);
+                            var neutralBadgeFg = CompositeOver(accentText, backdrop, 0.94);
+                            var neutralCountBg = CompositeOver(accentPrimary, backdrop, 0.94);
+                            var neutralCountFg = CompositeOver(accentFg, backdrop, 0.94);
+                            var neutralPillBg = CompositeOver(surface, backdrop, 0.94);
+                            var neutralPillFg = CompositeOver(fgSec, backdrop, 0.94);
+                            var neutralBorder = CompositeOver(fgVar, backdrop, 0.94);
+
+                            Assert.True(ComputeWcagContrast(neutralPreviewFg, neutralCardBg) >= 4.5, $"Neutral ghost preview contrast < 4.5 in {skin}/{mode}");
+                            Assert.True(ComputeWcagContrast(neutralBadgeFg, neutralBadgeBg) >= 4.5, $"Neutral ghost badge contrast < 4.5 in {skin}/{mode}");
+                            Assert.True(ComputeWcagContrast(neutralCountFg, neutralCountBg) >= 4.5, $"Neutral ghost count badge contrast < 4.5 in {skin}/{mode}");
+                            Assert.True(ComputeWcagContrast(neutralPillFg, neutralPillBg) >= 4.5, $"Neutral ghost action pill contrast < 4.5 in {skin}/{mode}");
+                            Assert.True(ComputeWcagContrast(neutralBorder, backdrop) >= 3.0, $"Neutral ghost border contrast < 3.0 in {skin}/{mode}");
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                vm.Dispose();
+                sound.Dispose();
+                theme.Dispose();
+            }
+        });
+    }
+
+    [Fact]
+    public void DragHoverHotPath_UsesPreCachedMetadata_ZeroDatabaseQueries()
+    {
+        host.Run(() =>
+        {
+            using var innerServices = new TestAppServices();
+            var countingDb = new CountingDatabaseProxy(innerServices.Database);
+            var services = new CountingDatabaseAppServices(innerServices, countingDb);
+            var loc = new LocalizationService();
+            loc.ApplyLocale("en");
+            var theme = new ThemeManager(services.DwmHelper, innerServices.Logger);
+            theme.ApplyTheme(AppThemeMode.Light);
+            var sound = new SoundFeedbackService(innerServices.Logger) { IsEnabled = false };
+            var vm = new MainViewModel(services, theme, loc, sound, new ThumbnailLoader(), new TemplateSessionMemory(), innerServices.Logger);
+            vm.Initialize();
+
+            try
+            {
+                vm.CreateLibrary("HotSource");
+                var srcLibId = vm.SelectedLibrary!.Id;
+                vm.CreateLibrary("HotDest");
+                var destLibId = vm.SelectedLibrary!.Id;
+
+                var c1 = countingDb.CreateContent(new CreateContentRequest(srcLibId, ContentType.Text, TextValue: "Drag 1"));
+                var c2 = countingDb.CreateContent(new CreateContentRequest(srcLibId, ContentType.Text, TextValue: "Drag 2"));
+                var c3 = countingDb.CreateContent(new CreateContentRequest(srcLibId, ContentType.Text, TextValue: "Target 3"));
+                vm.ReloadLibrariesAndContents(srcLibId);
+
+                var srcTab = vm.Libraries.Single(l => l.Id == srcLibId);
+                var destTab = vm.Libraries.Single(l => l.Id == destLibId);
+                var card3 = vm.ContentList.Single(c => c.Id == c3.Id);
+
+                // Include a card ID cached from DB (outside current ActiveVisibleList when temporarily hidden/re-entered)
+                // so any loss of _activeDragCardMeta would immediately trigger GetContentCalls > 0!
+                var cOtherLib = countingDb.CreateContent(new CreateContentRequest(destLibId, ContentType.Text, TextValue: "Other Lib Item"));
+
+                vm.BeginCardDragVisual([c1.Id, c2.Id, cOtherLib.Id]);
+                countingDb.ResetReadCounters();
+
+                // Simulate 25 high-frequency 60fps DragOver frames across library tabs & cards: MUST perform 0 DB queries!
+                for (var frame = 0; frame < 25; frame++)
+                {
+                    Assert.True(vm.CanDropCardsOnLibrary([c1.Id, c2.Id, cOtherLib.Id], srcTab));
+                    Assert.True(vm.CanDropCardsOnLibrary([c1.Id, c2.Id, cOtherLib.Id], destTab));
+                    Assert.False(vm.CanDropCardsOnCard([c1.Id, c2.Id, cOtherLib.Id], card3));
+                }
+
+                Assert.Equal(0, countingDb.GetContentCalls);
+                Assert.Equal(0, countingDb.GetContentsCalls);
+                Assert.Equal(0, countingDb.GetAllContentsCalls);
+
+                // Temporary window leave & re-enter MUST preserve _activeDragCardMeta (0 DB queries over 25 more frames!)
+                vm.SetCardDragGhostTemporarilyHidden(true);
+                Assert.False(vm.IsCardDragGhostVisible);
+                vm.SetCardDragGhostTemporarilyHidden(false);
+                Assert.True(vm.IsCardDragGhostVisible);
+
+                for (var frame = 0; frame < 25; frame++)
+                {
+                    Assert.True(vm.CanDropCardsOnLibrary([c1.Id, c2.Id, cOtherLib.Id], srcTab));
+                    Assert.True(vm.CanDropCardsOnLibrary([c1.Id, c2.Id, cOtherLib.Id], destTab));
+                    Assert.False(vm.CanDropCardsOnCard([c1.Id, c2.Id, cOtherLib.Id], card3));
+                }
+
+                Assert.Equal(0, countingDb.GetContentCalls);
+                Assert.Equal(0, countingDb.GetContentsCalls);
+                Assert.Equal(0, countingDb.GetAllContentsCalls);
+
+                vm.EndCardDragVisual();
+            }
+            finally
+            {
+                vm.Dispose();
+                sound.Dispose();
+                theme.Dispose();
+            }
+        });
+    }
+
+    private sealed class CountingDatabaseAppServices(TestAppServices inner, IPressInsertDatabase db) : PressInsert.App.Bootstrap.IAppServices
+    {
+        public IPressInsertDatabase Database => db;
+        public IRapidExpressionParser ExpressionParser => inner.ExpressionParser;
+        public ITemplateEngine TemplateEngine => inner.TemplateEngine;
+        public IInsertSequencePlanner InsertPlanner => inner.InsertPlanner;
+        public IArchiveService ArchiveService => inner.ArchiveService;
+        public IFindLostFilesService FindLostFilesService => inner.FindLostFilesService;
+        public IClipboardEngine ClipboardEngine => inner.ClipboardEngine;
+        public IClipboardMonitorService ClipboardMonitor => inner.ClipboardMonitor;
+        public IForegroundTracker ForegroundTracker => inner.ForegroundTracker;
+        public IKeyboardHookService KeyboardHook => inner.KeyboardHook;
+        public IGlobalHotkeyService GlobalHotkey => inner.GlobalHotkey;
+        public IPasteExecutor PasteExecutor => inner.PasteExecutor;
+        public ISystemTrayService SystemTray => inner.SystemTray;
+        public IAutoStartService AutoStart => inner.AutoStart;
+        public IDwmHelper DwmHelper => inner.DwmHelper;
+        public bool IsProductionWired => inner.IsProductionWired;
+        public void Dispose() { }
+    }
+
+    private sealed class CountingDatabaseProxy(IPressInsertDatabase inner) : IPressInsertDatabase
+    {
+        public int GetContentCalls { get; private set; }
+        public int GetContentsCalls { get; private set; }
+        public int GetAllContentsCalls { get; private set; }
+
+        public void ResetReadCounters()
+        {
+            GetContentCalls = 0;
+            GetContentsCalls = 0;
+            GetAllContentsCalls = 0;
+        }
+
+        public string DatabasePath => inner.DatabasePath;
+        public string AppDataDirectory => inner.AppDataDirectory;
+        public void Initialize() => inner.Initialize();
+        public string? CreateBackupIfNeeded() => inner.CreateBackupIfNeeded();
+        public IReadOnlyList<LibraryRecord> GetLibraries() => inner.GetLibraries();
+        public LibraryRecord? GetLibrary(long id) => inner.GetLibrary(id);
+        public LibraryRecord GetOrCreateClipboardLibrary() => inner.GetOrCreateClipboardLibrary();
+        public LibraryRecord CreateLibrary(CreateLibraryRequest request) => inner.CreateLibrary(request);
+        public LibraryRecord RenameLibrary(long id, string newName) => inner.RenameLibrary(id, newName);
+        public void UpdateLibraryPosition(long id, long newPosition) => inner.UpdateLibraryPosition(id, newPosition);
+        public void DeleteLibrary(long id) => inner.DeleteLibrary(id);
+        public int ClearLibraryContents(long libraryId) => inner.ClearLibraryContents(libraryId);
+        public IReadOnlyList<ContentRecord> GetContents(long libraryId) { GetContentsCalls++; return inner.GetContents(libraryId); }
+        public IReadOnlyList<ContentRecord> GetAllContents() { GetAllContentsCalls++; return inner.GetAllContents(); }
+        public ContentRecord? GetContent(long id) { GetContentCalls++; return inner.GetContent(id); }
+        public IReadOnlyList<ContentRecord> GetContentsByTokens(IReadOnlyList<RapidToken> tokens) => inner.GetContentsByTokens(tokens);
+        public ContentRecord CreateContent(CreateContentRequest request) => inner.CreateContent(request);
+        public ContentRecord UpdateContent(UpdateContentRequest request) => inner.UpdateContent(request);
+        public ContentRecord UpdateContentTags(long id, IReadOnlyList<string> tags) => inner.UpdateContentTags(id, tags);
+        public ContentRecord UpdateContentStarred(long id, bool isStarred) => inner.UpdateContentStarred(id, isStarred);
+        public ContentRecord UpdateContentRapidId(long id, long newRapidId) => inner.UpdateContentRapidId(id, newRapidId);
+        public ContentRecord UpdateContentRapidAlias(long id, string? newRapidAlias) => inner.UpdateContentRapidAlias(id, newRapidAlias);
+        public ContentRecord UpdateContentThumbnail(long id, string? thumbnailPath, string? thumbnailFingerprint = null) => inner.UpdateContentThumbnail(id, thumbnailPath, thumbnailFingerprint);
+        public void UpdateContentPositions(long libraryId, IReadOnlyList<ContentPositionUpdate> updates) => inner.UpdateContentPositions(libraryId, updates);
+        public ContentRecord TransferContentToLibrary(long contentId, long targetLibraryId) => inner.TransferContentToLibrary(contentId, targetLibraryId);
+        public void DeleteContent(long id) => inner.DeleteContent(id);
+        public ContentRecord UpsertClipboardContent(ClipboardCapturedItem item) => inner.UpsertClipboardContent(item);
+        public IReadOnlyList<ContentRecord> SearchContents(SearchFilterOptions options, SortMode sortMode = SortMode.Manual, SortDirection sortDirection = SortDirection.Asc) => inner.SearchContents(options, sortMode, sortDirection);
+        public string? GetSetting(string key) => inner.GetSetting(key);
+        public void SetSetting(string key, string value) => inner.SetSetting(key, value);
+        public AppSettingsSnapshot LoadSettingsSnapshot() => inner.LoadSettingsSnapshot();
+        public void SaveSettingsSnapshot(AppSettingsSnapshot snapshot) => inner.SaveSettingsSnapshot(snapshot);
+        public void Dispose() { }
+    }
+
+    private static void AssertHitsInsideDropContainer(Grid dropContainer, Point pointInContainer, string context)
+    {
+        var result = VisualTreeHelper.HitTest(dropContainer, pointInContainer);
+        Assert.NotNull(result);
+        DependencyObject? cur = result!.VisualHit;
+        var inside = false;
+        while (cur is not null)
+        {
+            if (ReferenceEquals(cur, dropContainer))
+            {
+                inside = true;
+                break;
+            }
+            cur = VisualTreeHelper.GetParent(cur);
+        }
+        Assert.True(inside, $"HitTest at ({pointInContainer.X:F1},{pointInContainer.Y:F1}) escaped stationary CardDropContainer ({context}).");
+    }
+
+    private static void PumpWithDelay(Window window, int delayMs)
+    {
+        var deadline = Environment.TickCount64 + delayMs;
+        while (Environment.TickCount64 < deadline)
+        {
+            WpfStaTestHost.PumpDispatcher(System.Windows.Threading.DispatcherPriority.Render);
+            Thread.Sleep(15);
+        }
+        window.UpdateLayout();
+        WpfStaTestHost.PumpDispatcher(System.Windows.Threading.DispatcherPriority.Background);
+    }
+
+    private static Color CompositeOver(Color fg, Color bg, double opacity)
+    {
+        var a = Math.Clamp((fg.A / 255.0) * opacity, 0.0, 1.0);
+        static byte Blend(byte f, byte b, double alpha) => (byte)Math.Round((f * alpha) + (b * (1.0 - alpha)));
+        return Color.FromRgb(Blend(fg.R, bg.R, a), Blend(fg.G, bg.G, a), Blend(fg.B, bg.B, a));
     }
 
     private static KeyEventArgs CreateKeyEventArgs(UIElement target, Key key)

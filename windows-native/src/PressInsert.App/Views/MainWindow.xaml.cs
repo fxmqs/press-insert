@@ -6,6 +6,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using PressInsert.App.Services;
 using PressInsert.App.ViewModels;
@@ -25,6 +26,7 @@ public partial class MainWindow : Window
     private Point? _cardDragStartPoint;
     private ContentCardViewModel? _cardDragCandidate;
     private ContentCardViewModel? _pendingSingleSelectCard;
+    private Point? _lastDragGhostCursorPosition;
     private bool _isInternalCardDragging;
 
     internal Func<IReadOnlyList<ContentCardViewModel>, bool>? ConfirmDeleteCardsOverrideForTest { get; set; }
@@ -131,7 +133,7 @@ public partial class MainWindow : Window
         ResetCardDragTracking();
         if (!_isInternalCardDragging)
         {
-            _viewModel.ClearAllDragVisualStates();
+            EndCardDragSessionVisual();
         }
     }
 
@@ -822,13 +824,14 @@ public partial class MainWindow : Window
         }
 
         var dragIds = _viewModel.GetCardIdsForDrag(card);
+        var startCanvasPos = e.GetPosition(DragGhostCanvas);
         ResetCardDragTracking();
         if (dragIds.Length == 0) return;
 
         _isInternalCardDragging = true;
-        _viewModel.BeginCardDrag(dragIds);
         try
         {
+            BeginCardDragSessionVisual(dragIds, startCanvasPos);
             var data = new DataObject();
             data.SetData(MainViewModel.CardDragDataFormat, dragIds);
             DragDrop.DoDragDrop(element, data, DragDropEffects.Move);
@@ -836,8 +839,65 @@ public partial class MainWindow : Window
         finally
         {
             _isInternalCardDragging = false;
-            _viewModel.ClearAllDragVisualStates();
+            EndCardDragSessionVisual();
         }
+    }
+
+    internal void BeginCardDragSessionVisual(IReadOnlyList<long> draggedIds, Point cursorInCanvas)
+    {
+        _viewModel.BeginCardDragVisual(draggedIds);
+        ShowCardDragGhostAt(cursorInCanvas);
+    }
+
+    internal void ShowCardDragGhostAt(Point cursorInCanvas)
+    {
+        UpdateDragGhostPosition(cursorInCanvas);
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var scaleAnim = new DoubleAnimation(0.92, 1.0, TimeSpan.FromMilliseconds(110))
+        {
+            EasingFunction = ease,
+            FillBehavior = FillBehavior.HoldEnd,
+        };
+        DragGhostScaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, scaleAnim);
+        DragGhostScaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, scaleAnim);
+    }
+
+    internal void UpdateDragGhostPosition(Point cursorInCanvas)
+    {
+        _lastDragGhostCursorPosition = cursorInCanvas;
+        const double cursorOffsetX = 14.0;
+        const double cursorOffsetY = 14.0;
+        // Reserve overhang margin for -1.8 deg rotation + 5px stacked back-card offset so bottom-right never clips.
+        const double extraVisualMarginX = 14.0;
+        const double extraVisualMarginY = 12.0;
+
+        var ghostWidth = CardDragGhost.ActualWidth > 0 ? CardDragGhost.ActualWidth : 276.0;
+        var ghostHeight = CardDragGhost.ActualHeight > 0 ? CardDragGhost.ActualHeight : 104.0;
+        var canvasWidth = DragGhostCanvas.ActualWidth > 0 ? DragGhostCanvas.ActualWidth : ActualWidth;
+        var canvasHeight = DragGhostCanvas.ActualHeight > 0 ? DragGhostCanvas.ActualHeight : ActualHeight;
+
+        var maxX = Math.Max(4.0, canvasWidth - ghostWidth - extraVisualMarginX - 8.0);
+        var maxY = Math.Max(4.0, canvasHeight - ghostHeight - extraVisualMarginY - 8.0);
+        DragGhostTransform.X = Math.Clamp(cursorInCanvas.X + cursorOffsetX, 4.0, maxX);
+        DragGhostTransform.Y = Math.Clamp(cursorInCanvas.Y + cursorOffsetY, 4.0, maxY);
+    }
+
+    private void OnCardDragGhostSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (_viewModel.IsCardDragGhostVisible && _lastDragGhostCursorPosition.HasValue)
+        {
+            UpdateDragGhostPosition(_lastDragGhostCursorPosition.Value);
+        }
+    }
+
+    internal void EndCardDragSessionVisual()
+    {
+        _lastDragGhostCursorPosition = null;
+        DragGhostScaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+        DragGhostScaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        DragGhostScaleTransform.ScaleX = 1.0;
+        DragGhostScaleTransform.ScaleY = 1.0;
+        _viewModel.EndCardDragVisual();
     }
 
     private void ResetCardDragTracking()
@@ -1082,9 +1142,29 @@ public partial class MainWindow : Window
     // Drag & Drop: Internal Card Transfer/Reorder + External FileDrop Import
     // -----------------------------------------------------------------------
 
-    private void OnWindowPreviewDragEnter(object sender, DragEventArgs e) => HandleFileDragFeedback(e);
+    private void OnWindowPreviewDragEnter(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetDataPresent(MainViewModel.CardDragDataFormat))
+        {
+            HandleInternalDragCursorMove(e.GetPosition(DragGhostCanvas));
+        }
+        HandleFileDragFeedback(e);
+    }
 
-    private void OnWindowPreviewDragOver(object sender, DragEventArgs e) => HandleFileDragFeedback(e);
+    private void OnWindowPreviewDragOver(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetDataPresent(MainViewModel.CardDragDataFormat))
+        {
+            HandleInternalDragCursorMove(e.GetPosition(DragGhostCanvas));
+        }
+        HandleFileDragFeedback(e);
+    }
+
+    internal void HandleInternalDragCursorMove(Point cursorInCanvas)
+    {
+        _viewModel.SetCardDragGhostTemporarilyHidden(false);
+        UpdateDragGhostPosition(cursorInCanvas);
+    }
 
     private void HandleFileDragFeedback(DragEventArgs e)
     {
@@ -1135,13 +1215,18 @@ public partial class MainWindow : Window
 
     private void OnWindowPreviewDragLeave(object sender, DragEventArgs e)
     {
-        var pos = e.GetPosition(this);
-        if (pos.X <= 1 || pos.Y <= 1 || pos.X >= ActualWidth - 1 || pos.Y >= ActualHeight - 1)
+        HandleWindowDragLeaveAt(e.GetPosition(this), e.Data);
+    }
+
+    internal void HandleWindowDragLeaveAt(Point cursorPos, IDataObject data)
+    {
+        if (cursorPos.X <= 1 || cursorPos.Y <= 1 || cursorPos.X >= ActualWidth - 1 || cursorPos.Y >= ActualHeight - 1)
         {
             _viewModel.IsFileDragOver = false;
-            if (e.Data.GetDataPresent(MainViewModel.CardDragDataFormat))
+            if (data.GetDataPresent(MainViewModel.CardDragDataFormat))
             {
                 _viewModel.ClearDragTargetVisualStates();
+                _viewModel.SetCardDragGhostTemporarilyHidden(true);
             }
         }
     }

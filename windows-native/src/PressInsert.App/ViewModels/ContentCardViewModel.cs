@@ -36,9 +36,10 @@ public sealed class ContentCardViewModel : ObservableObject
     private bool _isFirstStarred;
     private bool _isFirstUnstarred;
     private bool _isSwapSource;
-    private bool _isDragging;
+    private bool _isDraggingSource;
     private bool _isDropInsertBefore;
     private bool _isDropInsertAfter;
+    private bool _isDropLandingHighlight;
     private bool _isEditingRapidId;
     private string _editingRapidIdText;
     private bool _isEditingRapidAlias;
@@ -206,10 +207,22 @@ public sealed class ContentCardViewModel : ObservableObject
         set => SetProperty(ref _isSwapSource, value);
     }
 
+    public bool IsDraggingSource
+    {
+        get => _isDraggingSource;
+        set
+        {
+            if (SetProperty(ref _isDraggingSource, value))
+            {
+                OnPropertyChanged(nameof(IsDragging));
+            }
+        }
+    }
+
     public bool IsDragging
     {
-        get => _isDragging;
-        set => SetProperty(ref _isDragging, value);
+        get => _isDraggingSource;
+        set => IsDraggingSource = value;
     }
 
     public bool IsDropInsertBefore
@@ -222,6 +235,12 @@ public sealed class ContentCardViewModel : ObservableObject
     {
         get => _isDropInsertAfter;
         set => SetProperty(ref _isDropInsertAfter, value);
+    }
+
+    public bool IsDropLandingHighlight
+    {
+        get => _isDropLandingHighlight;
+        set => SetProperty(ref _isDropLandingHighlight, value);
     }
 
     public bool IsEditingRapidId

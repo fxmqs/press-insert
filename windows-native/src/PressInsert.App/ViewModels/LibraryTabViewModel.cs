@@ -10,6 +10,7 @@ public sealed class LibraryTabViewModel : ObservableObject
     private bool _isSelected;
     private bool _isSwapTarget;
     private bool _isDragOverTarget;
+    private bool _isDropSuccessPulse;
 
     public LibraryTabViewModel(LibraryRecord record, string displayName, int itemCount)
     {
@@ -54,5 +55,11 @@ public sealed class LibraryTabViewModel : ObservableObject
     {
         get => _isDragOverTarget;
         set => SetProperty(ref _isDragOverTarget, value);
+    }
+
+    public bool IsDropSuccessPulse
+    {
+        get => _isDropSuccessPulse;
+        set => SetProperty(ref _isDropSuccessPulse, value);
     }
 }

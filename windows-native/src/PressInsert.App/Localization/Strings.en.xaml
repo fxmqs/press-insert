@@ -276,4 +276,7 @@
     <sys:String x:Key="Str.Toast.PasteEmptyClipboard">Clipboard is empty or unsupported</sys:String>
     <sys:String x:Key="Str.Toast.PastedToLibrary">Pasted from clipboard to "{0}"</sys:String>
     <sys:String x:Key="Str.Toast.PastedFilesToLibrary">Pasted {0} file(s) from clipboard to "{1}"</sys:String>
+    <sys:String x:Key="Str.Drag.HintMoveToLibrary">➜ Move to "{0}"</sys:String>
+    <sys:String x:Key="Str.Drag.HintInsertHere">⇅ Insert here</sys:String>
+    <sys:String x:Key="Str.Drag.HintDefault">Drop on a library or between cards</sys:String>
 </ResourceDictionary>

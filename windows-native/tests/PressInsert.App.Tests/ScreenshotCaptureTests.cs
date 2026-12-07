@@ -265,6 +265,25 @@ public sealed class ScreenshotCaptureTests(WpfStaTestHost host)
                         AssertNonBlankBitmap(bmpTactileQi);
                         SavePng(bmpTactileQi, Path.Combine(tactileFinalDir!, "04-tactile-quick-insert.png"));
                         vm.QuickInsert.Reset();
+
+                        // 06: Active multi-card drag animation (Two-Pane Split + ×2 stacked ghost + dimmed source cards + highlighted AI Prompts tab)
+                        theme.Apply(AppThemeMode.Light, AppSkin.Original);
+                        vm.LayoutMode = AppLayoutMode.TwoPaneSplit;
+                        await PumpAndLayoutAsync(mainWindow);
+
+                        var dragCard1 = vm.ContentList.First(c => c.Id == c1.Id);
+                        var dragCard2 = vm.ContentList.First(c => c.Id == c2.Id);
+                        var aiPromptsTab = vm.Libraries.First(l => l.Id == promptLibId);
+                        vm.HandleCardClick(dragCard1, isCtrl: false, isShift: false);
+                        vm.HandleCardClick(dragCard2, isCtrl: true, isShift: false);
+                        mainWindow.BeginCardDragSessionVisual([dragCard1.Id, dragCard2.Id], new Point(190, 178));
+                        vm.SetLibraryDropHighlight(aiPromptsTab);
+                        await Task.Delay(180);
+                        await PumpAndLayoutAsync(mainWindow);
+                        var bmpDragGhost = RenderWindowContent(mainWindow, CaptureDpi);
+                        AssertNonBlankBitmap(bmpDragGhost);
+                        SavePng(bmpDragGhost, Path.Combine(tactileFinalDir!, "06-drag-ghost-animation.png"));
+                        mainWindow.EndCardDragSessionVisual();
                     }
                 }
                 finally
