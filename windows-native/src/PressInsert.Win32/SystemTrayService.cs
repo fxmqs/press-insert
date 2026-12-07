@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using PressInsert.Core.Contracts;
 using PressInsert.Win32.Interop;
@@ -6,11 +7,14 @@ namespace PressInsert.Win32;
 
 /// <summary>
 /// Pure Win32 notification-area (<c>Shell_NotifyIconW</c>) tray service with dynamic tooltip,
-/// native Win32 context menu (<c>CreatePopupMenu</c>/<c>TrackPopupMenuEx</c>), and balloon notifications.
+/// native Win32 context menu (<c>CreatePopupMenu</c>/<c>TrackPopupMenuEx</c>), balloon notifications,
+/// automatic Explorer <c>TaskbarCreated</c> icon recovery, and non-blocking exponential-backoff retries
+/// (500ms -> 1s -> 2s -> 4s up to 30s) on startup shell races.
 /// </summary>
 public sealed class SystemTrayService : ISystemTrayService
 {
     private const uint TrayIconId = 1;
+    private const nuint RetryAddTimerId = 1;
     private const int CmdShowMain = 1001;
     private const int CmdModeNormal = 1002;
     private const int CmdModeMinimize = 1003;
@@ -20,6 +24,10 @@ public sealed class SystemTrayService : ISystemTrayService
 
     private const uint WmInitTray = NativeMethods.WM_APP + 100;
     private const uint WmShowBalloon = NativeMethods.WM_APP + 103;
+
+    // 500 + 1000 + 2000 + 4000*6 + 2500 = 30,000 ms total retry window on login/Explorer startup races.
+    private static readonly int[] DefaultRetryBackoffDelaysMs =
+        [500, 1000, 2000, 4000, 4000, 4000, 4000, 4000, 4000, 2500];
 
     private readonly object _sync = new();
     private readonly IAutoStartService? _autoStartService;
@@ -31,7 +39,11 @@ public sealed class SystemTrayService : ISystemTrayService
     private nint _hwnd;
     private nint _hIcon;
     private bool _ownsIconHandle;
-    private bool _iconAdded;
+    private volatile bool _iconAdded;
+    private uint _taskbarCreatedMessage;
+    private int _retryAttemptIndex;
+    private int _addAttemptCount;
+    private bool _retryTimerActive;
     private bool _disposed;
 
     private WindowBehavior _currentBehavior = WindowBehavior.Normal;
@@ -47,6 +59,14 @@ public sealed class SystemTrayService : ISystemTrayService
     /// Raised when the user toggles the "Launch at Startup" item in the tray context menu.
     /// </summary>
     public event EventHandler<bool>? AutoStartChangeRequested;
+
+    // Internal test seams so unit tests can deterministically exercise Explorer restarts and retry backoff.
+    internal Func<bool>? AddNotifyIconOverride { get; set; }
+    internal int[]? RetryBackoffDelaysOverride { get; set; }
+    internal bool IsIconAdded => _iconAdded;
+    internal uint TaskbarCreatedMessage => _taskbarCreatedMessage;
+    internal int AddAttemptCount => Volatile.Read(ref _addAttemptCount);
+    internal bool IsRetryTimerActive => _retryTimerActive;
 
     public SystemTrayService(IAutoStartService? autoStartService = null)
     {
@@ -128,6 +148,22 @@ public sealed class SystemTrayService : ISystemTrayService
         }
     }
 
+    /// <summary>
+    /// Posts a synthetic <c>TaskbarCreated</c> broadcast message to the tray window (for unit tests).
+    /// </summary>
+    internal bool SimulateTaskbarCreatedForTesting()
+    {
+        nint hwnd;
+        uint msg;
+        lock (_sync)
+        {
+            hwnd = _hwnd;
+            msg = _taskbarCreatedMessage;
+        }
+
+        return hwnd != 0 && msg != 0 && NativeMethods.PostMessageW(hwnd, msg, 0, 0);
+    }
+
     public static string FormatTooltip(WindowBehavior mode) => mode switch
     {
         WindowBehavior.Minimize => "PressInsert · Minimize to Tray",
@@ -149,6 +185,7 @@ public sealed class SystemTrayService : ISystemTrayService
     private void RunTrayLoop(string? iconPath, TaskCompletionSource<bool> ready)
     {
         _trayThreadId = NativeMethods.GetCurrentThreadId();
+        _taskbarCreatedMessage = NativeMethods.RegisterWindowMessageW("TaskbarCreated");
         nint hInstance = NativeMethods.GetModuleHandleW(null);
 
         var wc = new NativeMethods.WNDCLASSEXW
@@ -165,7 +202,8 @@ public sealed class SystemTrayService : ISystemTrayService
             return;
         }
 
-        // Hidden top-level ownerless window (NOT HWND_MESSAGE, because TrackPopupMenuEx needs a real top-level owner).
+        // Hidden top-level ownerless window (NOT HWND_MESSAGE, because TrackPopupMenuEx and
+        // Explorer TaskbarCreated broadcasts require a real top-level window).
         _hwnd = NativeMethods.CreateWindowExW(
             0,
             _className,
@@ -208,6 +246,7 @@ public sealed class SystemTrayService : ISystemTrayService
         }
         finally
         {
+            CancelRetryTimerOnTrayThread();
             RemoveNotifyIcon();
             if (_ownsIconHandle && _hIcon != 0)
             {
@@ -248,8 +287,16 @@ public sealed class SystemTrayService : ISystemTrayService
         _ownsIconHandle = false;
     }
 
-    private void AddNotifyIcon()
+    private bool AddNotifyIconCore()
     {
+        Interlocked.Increment(ref _addAttemptCount);
+
+        if (AddNotifyIconOverride is not null)
+        {
+            _iconAdded = AddNotifyIconOverride();
+            return _iconAdded;
+        }
+
         WindowBehavior mode;
         lock (_sync)
         {
@@ -266,11 +313,53 @@ public sealed class SystemTrayService : ISystemTrayService
             data.uTimeoutOrVersion = NativeMethods.NOTIFYICON_VERSION_4;
             _ = NativeMethods.Shell_NotifyIconW(NativeMethods.NIM_SETVERSION, ref data);
         }
+
+        return _iconAdded;
+    }
+
+    private void TryAddNotifyIconWithBackoff(bool resetBackoff)
+    {
+        if (resetBackoff)
+        {
+            CancelRetryTimerOnTrayThread();
+            _retryAttemptIndex = 0;
+        }
+
+        if (AddNotifyIconCore())
+        {
+            CancelRetryTimerOnTrayThread();
+            _retryAttemptIndex = 0;
+            return;
+        }
+
+        int[] delays = RetryBackoffDelaysOverride ?? DefaultRetryBackoffDelaysMs;
+        if (_retryAttemptIndex >= delays.Length)
+        {
+            CancelRetryTimerOnTrayThread();
+            Debug.WriteLine("[SystemTrayService] Exhausted Shell_NotifyIconW(NIM_ADD) startup retries.");
+            return;
+        }
+
+        int delayMs = Math.Max(10, delays[_retryAttemptIndex++]);
+        if (_hwnd != 0)
+        {
+            nuint timer = NativeMethods.SetTimer(_hwnd, RetryAddTimerId, (uint)delayMs, 0);
+            _retryTimerActive = timer != 0;
+        }
+    }
+
+    private void CancelRetryTimerOnTrayThread()
+    {
+        if (_retryTimerActive && _hwnd != 0)
+        {
+            _ = NativeMethods.KillTimer(_hwnd, RetryAddTimerId);
+        }
+        _retryTimerActive = false;
     }
 
     private void ModifyTooltipOnTrayThread()
     {
-        if (!_iconAdded)
+        if (!_iconAdded || AddNotifyIconOverride is not null)
         {
             return;
         }
@@ -287,7 +376,7 @@ public sealed class SystemTrayService : ISystemTrayService
 
     private void ShowBalloonOnTrayThread()
     {
-        if (!_iconAdded)
+        if (!_iconAdded || AddNotifyIconOverride is not null)
         {
             return;
         }
@@ -314,8 +403,11 @@ public sealed class SystemTrayService : ISystemTrayService
             return;
         }
 
-        var data = CreateNotifyIconData(0, string.Empty);
-        _ = NativeMethods.Shell_NotifyIconW(NativeMethods.NIM_DELETE, ref data);
+        if (AddNotifyIconOverride is null)
+        {
+            var data = CreateNotifyIconData(0, string.Empty);
+            _ = NativeMethods.Shell_NotifyIconW(NativeMethods.NIM_DELETE, ref data);
+        }
         _iconAdded = false;
     }
 
@@ -334,14 +426,34 @@ public sealed class SystemTrayService : ISystemTrayService
 
     private nint WindowProc(nint hwnd, uint msg, nuint wParam, nint lParam)
     {
+        if (_taskbarCreatedMessage != 0 && msg == _taskbarCreatedMessage)
+        {
+            // Explorer restarted: always re-register the notification icon with full backoff recovery.
+            _iconAdded = false;
+            TryAddNotifyIconWithBackoff(resetBackoff: true);
+            return 0;
+        }
+
         switch (msg)
         {
             case WmInitTray:
                 if (!_iconAdded)
                 {
-                    AddNotifyIcon();
+                    TryAddNotifyIconWithBackoff(resetBackoff: true);
                 }
                 return 0;
+
+            case NativeMethods.WM_TIMER:
+                if (wParam == RetryAddTimerId)
+                {
+                    CancelRetryTimerOnTrayThread();
+                    if (!_iconAdded)
+                    {
+                        TryAddNotifyIconWithBackoff(resetBackoff: false);
+                    }
+                    return 0;
+                }
+                break;
 
             case NativeMethods.WM_TRAY_UPDATE:
                 ModifyTooltipOnTrayThread();

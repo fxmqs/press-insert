@@ -8,6 +8,8 @@ using PressInsert.App.Localization;
 using PressInsert.App.Services;
 using PressInsert.App.Themes;
 using PressInsert.Core.Contracts;
+using PressInsert.Core.Data;
+using PressInsert.Core.Search;
 using PressInsert.Win32;
 using AppThemeMode = PressInsert.Core.Contracts.ThemeMode;
 
@@ -21,7 +23,7 @@ public sealed record TagFilterOption(string? TagValue, string DisplayName)
     public override string ToString() => DisplayName;
 }
 
-public sealed class MainViewModel : ObservableObject, IDisposable
+public sealed partial class MainViewModel : ObservableObject, IDisposable
 {
     public const string CardDragDataFormat = "PressInsert.ContentCardIds";
 
@@ -134,6 +136,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         ToggleClipboardMonitoringCommand = new RelayCommand(ToggleClipboardMonitoring);
         ToggleTagFilterCommand = new RelayCommand<string>(ToggleTagFilter);
         InsertSelectedCommand = new AsyncRelayCommand(InsertSelectedAsync);
+
+        InitializeV4Features();
     }
 
     // Callbacks provided by AppController / MainWindow
@@ -398,8 +402,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    public bool IsSingleColumnMode => _layoutMode == AppLayoutMode.SingleColumn;
-    public bool IsSplitSidebarActive => _layoutMode == AppLayoutMode.TwoPaneSplit;
+    public bool IsSingleColumnMode => !IsSplitSidebarActive;
+    public bool IsSplitSidebarActive => _layoutMode == AppLayoutMode.TwoPaneSplit && IsSplitLayoutAllowed;
 
     public double WorkspaceWidth => IsSplitSidebarActive
         ? Math.Max(0, _windowWidth - (IsCompactWindow ? 176.0 : 214.0))
@@ -426,6 +430,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     {
         if (width <= 0 || Math.Abs(_windowWidth - width) < 0.5) return;
         _windowWidth = width;
+        OnPropertyChanged(nameof(IsSplitLayoutAllowed));
+        OnPropertyChanged(nameof(IsSingleColumnMode));
+        OnPropertyChanged(nameof(IsSplitSidebarActive));
+        OnPropertyChanged(nameof(IsUtilityDrawerVisible));
+        OnPropertyChanged(nameof(LayoutToggleTooltip));
         OnPropertyChanged(nameof(IsCompactWindow));
         OnPropertyChanged(nameof(WorkspaceWidth));
         OnPropertyChanged(nameof(IsNarrowWorkspace));
@@ -526,7 +535,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public ContentCardViewModel? FocusedCard
     {
         get => _focusedCard;
-        set => SetProperty(ref _focusedCard, value);
+        set
+        {
+            if (SetProperty(ref _focusedCard, value))
+            {
+                SyncPrimaryCtaArbitration();
+            }
+        }
     }
 
     public bool IsSwapMode
@@ -561,9 +576,34 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         get => _searchQuery;
         set
         {
-            if (SetProperty(ref _searchQuery, value ?? string.Empty))
+            var next = value ?? string.Empty;
+            var wasSearchOrFilterActive = IsSearchOrFilterActive;
+            if (SetProperty(ref _searchQuery, next))
             {
-                OnSearchStateChanged();
+                OnPropertyChanged(nameof(IsChordExpressionQuery));
+                if (IsExpressionQueryString(next))
+                {
+                    SyncChordFromSearchExpression(next);
+                    OnPropertyChanged(nameof(IsSearchOrFilterActive));
+                    if (wasSearchOrFilterActive || IsSearchOrFilterActive)
+                    {
+                        RefreshActiveList();
+                        SyncChordOrderBadgesOnCards();
+                    }
+                }
+                else
+                {
+                    if (_chordDrivenByExpression)
+                    {
+                        _chordDrivenByExpression = false;
+                        ChordNodes.Clear();
+                        _hasChordSyntaxError = false;
+                        HasChordValidationError = false;
+                        ChordErrorMessage = string.Empty;
+                        NotifyChordStateChanged();
+                    }
+                    OnSearchStateChanged();
+                }
             }
         }
     }
@@ -695,7 +735,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     }
 
     public bool IsSearchOrFilterActive =>
-        !string.IsNullOrWhiteSpace(SearchQuery) ||
+        (!string.IsNullOrWhiteSpace(SearchQuery) && !IsChordExpressionQuery) ||
         SearchScope == SearchScope.Global ||
         FilterText || FilterUrl || FilterFile ||
         IsTagFilterActive;
@@ -2397,6 +2437,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private void ToggleClipboardMonitoring()
     {
         var next = !_settings.ClipboardMonitoringEnabled;
+        var faulted = false;
         try
         {
             if (next) _services.ClipboardMonitor.Start();
@@ -2404,10 +2445,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
+            faulted = true;
             _logger.Warn("Clipboard", $"Toggle clipboard monitor failed ({ex.GetType().Name}).");
         }
 
         UpdateSettings(_settings with { ClipboardMonitoringEnabled = next });
+        CaptureState = faulted
+            ? K8CaptureState.Faulted
+            : (next ? K8CaptureState.Listening : K8CaptureState.Paused);
         OnPropertyChanged(nameof(IsClipboardMonitoringEnabled));
         OnPropertyChanged(nameof(ClipboardMonitorStatusText));
         OnPropertyChanged(nameof(OledSyncStatusText));
@@ -2456,8 +2501,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         return ExecuteOrderedInsertWorkflowAsync([card.Record]);
     }
 
-    public Task InsertSingleCardAsync(ContentCardViewModel card) =>
-        ExecuteOrderedInsertWorkflowAsync([card.Record]);
+    public Task InsertSingleCardAsync(ContentCardViewModel card, TriggerMode mode = TriggerMode.Standard, IReadOnlyDictionary<string, string>? prefilledTemplateValues = null) =>
+        ExecuteOrderedInsertWorkflowAsync([card.Record], mode, prefilledTemplateValues);
 
     public async Task ExecuteQuickInsertAsync()
     {
@@ -2472,26 +2517,42 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         await ExecuteOrderedInsertWorkflowAsync(resolved.Value.Contents);
     }
 
-    public async Task ExecuteOrderedInsertWorkflowAsync(IReadOnlyList<ContentRecord> orderedContents)
+    public async Task<bool> ExecuteOrderedInsertWorkflowAsync(
+        IReadOnlyList<ContentRecord> orderedContents,
+        TriggerMode mode = TriggerMode.Standard,
+        IReadOnlyDictionary<string, string>? prefilledTemplateValues = null)
     {
-        if (orderedContents.Count == 0) return;
+        if (orderedContents.Count == 0) return false;
 
         var target = ResolveInsertionTarget();
 
-        // Collect unique template variables in exact order of appearance.
+        // Collect unique template variables (with defaults & choices) in exact order of appearance.
         var tokens = orderedContents.Select(c => RapidToken.FromId(c.RapidId)).ToList();
-        var vars = _services.TemplateEngine.CollectVariables(tokens, orderedContents);
-        IReadOnlyDictionary<string, string>? templateValues = null;
+        var specs = _services.TemplateEngine.CollectVariableSpecs(tokens, orderedContents);
+        IReadOnlyDictionary<string, string>? templateValues = prefilledTemplateValues;
 
-        if (vars.Count > 0 && PromptTemplateVariablesAsync is not null)
+        if (specs.Count > 0 && templateValues is null)
         {
-            templateValues = await PromptTemplateVariablesAsync(vars, target);
-            if (templateValues is null)
+            if (PromptTemplateVariableSpecsAsync is not null)
+            {
+                templateValues = await PromptTemplateVariableSpecsAsync(specs, target);
+            }
+            else if (PromptTemplateVariablesAsync is not null)
+            {
+                var names = specs.Select(s => s.Name).ToList();
+                templateValues = await PromptTemplateVariablesAsync(names, target);
+            }
+
+            if (templateValues is null && (PromptTemplateVariableSpecsAsync is not null || PromptTemplateVariablesAsync is not null))
             {
                 _sound.PlayCancel();
-                return;
+                SetInsertionFeedback(K8InsertionState.Blocked, _loc.Get("Str.K8.ClipboardGuardBlocked"));
+                return false;
             }
-            _templateMemory.Remember(templateValues);
+            if (templateValues is not null)
+            {
+                _templateMemory.Remember(templateValues);
+            }
         }
 
         var separator = _settings.AutoAppendMultiTokenSpace ? _settings.MultiTokenSeparator : string.Empty;
@@ -2507,17 +2568,22 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             var result = await _services.PasteExecutor.ExecuteOrderedInsertAsync(
                 orderedContents,
                 target,
+                mode,
                 templateValues,
                 separator,
-                sentenceEnd);
+                sentenceEnd,
+                ocrTextLookup: GetCachedOcrTextByPath);
 
-            HandleInsertResult(result);
+            HandleInsertResult(result, mode);
+            return result.Success;
         }
         catch (Exception ex)
         {
             _sound.PlayCancel();
+            SetInsertionFeedback(K8InsertionState.Blocked, ex.Message);
             ShowToast(ex.Message, ToastSeverity.Error);
             _logger.Error("Insert", "Ordered insert failed", ex);
+            return false;
         }
     }
 
@@ -2555,11 +2621,19 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         return _services.ForegroundTracker.CaptureForegroundWindow();
     }
 
-    public void HandleInsertResult(InsertResult result)
+    public void HandleInsertResult(InsertResult result, TriggerMode mode = TriggerMode.Standard)
     {
         if (result.Success)
         {
             _sound.PlaySuccess();
+            if (mode == TriggerMode.PlainText)
+            {
+                SetInsertionFeedback(K8InsertionState.Degraded, _loc.Get("Str.K8.ClipboardGuardDegraded"));
+            }
+            else
+            {
+                SetInsertionFeedback(K8InsertionState.Confirmed, _loc.Get("Str.K8.ClipboardGuardRestored"));
+            }
             if (!result.SuppressNotification)
             {
                 ShowToast(_loc.Get("Str.Toast.Inserted"), ToastSeverity.Success);
@@ -2568,6 +2642,15 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
 
         _sound.PlayCancel();
+        if (result.DegradedToClipboard)
+        {
+            SetInsertionFeedback(K8InsertionState.Degraded, _loc.Get("Str.Toast.DegradedClipboard"));
+        }
+        else if (!result.SuppressNotification)
+        {
+            SetInsertionFeedback(K8InsertionState.Blocked, _loc.Get("Str.K8.ClipboardGuardBlocked"));
+        }
+
         if (result.SuppressNotification) return;
 
         if (result.DegradedToClipboard)
@@ -2620,6 +2703,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         var activeSearch = IsSearchOrFilterActive;
 
         IReadOnlyList<ContentRecord> records;
+        var effectiveSearchQuery = IsChordExpressionQuery ? string.Empty : SearchQuery.Trim();
         if (activeSearch)
         {
             var types = new List<ContentType>(3);
@@ -2631,18 +2715,30 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 ? new[] { _activeTagFilter }
                 : null;
 
-            records = _services.Database.SearchContents(
-                new SearchFilterOptions(
-                    Query: SearchQuery,
-                    Scope: SearchScope,
-                    SelectedLibraryId: SelectedLibrary?.Id,
-                    ContentTypes: types.Count > 0 ? types : null,
-                    SelectedTags: tags,
-                    MatchRapidId: MatchRapidId,
-                    MatchRapidAlias: MatchRapidAlias,
-                    MatchNote: MatchNote),
+            var searchOpts = new SearchFilterOptions(
+                Query: effectiveSearchQuery,
+                Scope: SearchScope,
+                SelectedLibraryId: SelectedLibrary?.Id,
+                ContentTypes: types.Count > 0 ? types : null,
+                SelectedTags: tags,
+                MatchRapidId: MatchRapidId,
+                MatchRapidAlias: MatchRapidAlias,
+                MatchNote: MatchNote);
+
+            var libRecordsById = Libraries.ToDictionary(l => l.Id, l => l.Record);
+            var candidatePool = SearchScope == SearchScope.Global || SelectedLibrary is null
+                ? _services.Database.GetAllContents()
+                : _services.Database.GetContents(SelectedLibrary.Id);
+
+            // Offline Chinese Pinyin initials + offline Windows OCR search!
+            records = ContentOrdering.FilterAndSort(
+                candidatePool,
+                libRecordsById,
+                searchOpts,
                 SortMode,
-                SortDirection);
+                SortDirection,
+                ocrTextLookup: GetCachedOcrText,
+                enablePinyinMatch: true);
         }
         else if (SelectedLibrary is not null)
         {
@@ -2683,14 +2779,29 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 ? (IReadOnlyList<string>)[]
                 : _services.TemplateEngine.ExtractVariables(payload);
 
+            var cachedOcr = GetCachedOcrText(rec);
+            var ocrHit = !string.IsNullOrEmpty(effectiveSearchQuery) &&
+                         !string.IsNullOrEmpty(cachedOcr) &&
+                         PinyinMatcher.Matches(cachedOcr, effectiveSearchQuery);
+
             libLookup.TryGetValue(rec.LibraryId, out var libName);
-            var vm = new ContentCardViewModel(rec, libName, vars, _thumbnailLoader, activeTagFilter, FormatTagTooltip);
+            var vm = new ContentCardViewModel(
+                rec,
+                libName,
+                vars,
+                _thumbnailLoader,
+                activeTagFilter,
+                FormatTagTooltip,
+                cachedOcr,
+                ocrHit);
             vm.DirectTriggerTooltip = vm.HasRapidAlias
                 ? _loc.Format("Str.Card.EditAliasTooltip", vm.DirectTriggerSyntax)
                 : _loc.Get("Str.Card.AddAliasTooltip");
             vm.BeginEditRapidAliasCommand = new RelayCommand(() => BeginInlineEditRapidAlias(vm));
             vm.CommitEditRapidAliasCommand = new RelayCommand(() => CommitInlineRapidAliasEdit(vm, vm.EditingRapidAliasText));
             vm.CancelEditRapidAliasCommand = new RelayCommand(() => CancelInlineEditRapidAlias(vm));
+            vm.AddToChordCommand = new RelayCommand(() => AddCardToChord(vm));
+            vm.QuickLookCommand = new RelayCommand(() => OpenQuickLookRequested?.Invoke(vm));
 
             if (rec.IsStarred && !markedFirstStarred)
             {
@@ -2714,7 +2825,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             FocusedCard = targetCollection.FirstOrDefault(c => c.Id == FocusedCard.Id);
         }
         SyncSelectionBadges();
+        SyncChordOrderBadgesOnCards();
         UpdateSwapVisuals();
+        ScheduleBackgroundOcrIndexing(ordered);
 
         OnPropertyChanged(nameof(IsSearchOrFilterActive));
         OnPropertyChanged(nameof(IsActiveListEmpty));
@@ -2793,6 +2906,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(SelectionDockSummaryText));
         OnPropertyChanged(nameof(DockInsertButtonText));
         OnPropertyChanged(nameof(ContentListPadding));
+
+        SyncChordFromSelectionIfAppropriate();
+        SyncPrimaryCtaArbitration();
     }
 
     private void UpdateSwapVisuals()
@@ -2816,10 +2932,21 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private void ToggleQuickSettingsBar() => IsUtilityDrawerExpanded = !IsUtilityDrawerExpanded;
 
-    private void ToggleLayoutMode() =>
+    private void ToggleLayoutMode()
+    {
+        if (!IsSplitLayoutAllowed)
+        {
+            if (LayoutMode != AppLayoutMode.SingleColumn)
+            {
+                LayoutMode = AppLayoutMode.SingleColumn;
+            }
+            return;
+        }
+
         LayoutMode = LayoutMode == AppLayoutMode.SingleColumn
             ? AppLayoutMode.TwoPaneSplit
             : AppLayoutMode.SingleColumn;
+    }
 
     private void CycleTheme()
     {
@@ -2837,6 +2964,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(SelectionDockSummaryText));
         OnPropertyChanged(nameof(DockInsertButtonText));
         RaiseQuickSettingsLabels();
+        RaiseV4LocalizedLabels();
     }
 
     private void CycleSkin()
@@ -2863,6 +2991,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(SelectionDockSummaryText));
         OnPropertyChanged(nameof(DockInsertButtonText));
         RaiseQuickSettingsLabels();
+        RaiseV4LocalizedLabels();
     }
 
     private void ToggleLanguage()
@@ -2909,6 +3038,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(SelectionDockSummaryText));
         OnPropertyChanged(nameof(DockInsertButtonText));
         RaiseQuickSettingsLabels();
+        RaiseV4LocalizedLabels();
     }
 
     private void ToggleAutoSeparator()
@@ -2929,6 +3059,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(SelectionDockSummaryText));
         OnPropertyChanged(nameof(DockInsertButtonText));
         RaiseQuickSettingsLabels();
+        RaiseV4LocalizedLabels();
     }
 
     private void ToggleSearchScope()
@@ -2950,7 +3081,18 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _filterFile = false;
         _activeTagFilter = null;
 
+        if (_chordDrivenByExpression)
+        {
+            _chordDrivenByExpression = false;
+            ChordNodes.Clear();
+            _hasChordSyntaxError = false;
+            HasChordValidationError = false;
+            ChordErrorMessage = string.Empty;
+            NotifyChordStateChanged();
+        }
+
         OnPropertyChanged(nameof(SearchQuery));
+        OnPropertyChanged(nameof(IsChordExpressionQuery));
         OnPropertyChanged(nameof(SearchScope));
         OnPropertyChanged(nameof(SearchScopeButtonText));
         OnPropertyChanged(nameof(FilterText));
@@ -3019,6 +3161,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(SelectionDockSummaryText));
         OnPropertyChanged(nameof(DockInsertButtonText));
         RaiseQuickSettingsLabels();
+        RaiseV4LocalizedLabels();
     }
 
     private void OnEffectiveThemeChanged(object? sender, bool isDark) => RaiseQuickSettingsLabels();
@@ -3040,6 +3183,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(SelectionDockSummaryText));
         OnPropertyChanged(nameof(DockInsertButtonText));
         RaiseQuickSettingsLabels();
+        RaiseV4LocalizedLabels();
     }
 
     private void RaiseQuickSettingsLabels()
@@ -3067,6 +3211,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        DisposeV4Features();
         _libraryDropPulseTimer?.Stop();
         _libraryDropPulseTimer = null;
         _cardLandingHighlightTimer?.Stop();

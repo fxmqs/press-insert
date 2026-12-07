@@ -6,12 +6,14 @@ namespace PressInsert.Win32;
 /// Background adaptive clipboard monitor (<c>250 -> 500 -> 750 -> 1000ms</c>) driven by
 /// <c>GetClipboardSequenceNumber</c> with ref-counted RAII pause guards that resync the sequence
 /// number on resume so self-pastes and snapshot restores are never captured.
-/// Serializes reader execution and retains active worker references until exit so Stop/Start
-/// cycles can never spawn concurrent clipboard readers.
+/// Enforces K8 capture/privacy decoupling: sensitive clipboard interception runs ONLY while
+/// <see cref="CaptureStatus"/> is <see cref="ClipboardCaptureStatus.Listening"/> and
+/// <see cref="IsPrivacyShieldEnabled"/> is <c>true</c>; paused monitors never emit fake blocks.
 /// </summary>
 public sealed class ClipboardMonitorService : IClipboardMonitorService
 {
     private static readonly int[] BackoffIntervalsMs = [250, 500, 750, 1000];
+    private const int ConsecutiveReadErrorsForFaulted = 5;
 
     private readonly IClipboardEngine _clipboardEngine;
     private readonly string? _clipboardMediaDirectory;
@@ -21,13 +23,61 @@ public sealed class ClipboardMonitorService : IClipboardMonitorService
     private Thread? _workerThread;
     private CancellationTokenSource? _runCts;
     private volatile bool _isRunning;
+    private volatile bool _isPrivacyShieldEnabled = true;
+    private volatile bool _hasEverStarted;
+    private volatile bool _isFaulted;
     private int _pauseRefCount;
     private uint _lastObservedSequence;
+    private string[] _additionalBlockedProcesses = [];
     private bool _disposed;
+
+    // Internal test seam for deterministic privacy shield tests without mutating host processes.
+    internal Func<(bool Blocked, string? Reason, string? SourceProcess)>? PrivacyCheckOverrideForTesting { get; set; }
 
     public bool IsRunning => _isRunning;
 
+    public ClipboardCaptureStatus CaptureStatus
+    {
+        get
+        {
+            if (_isFaulted)
+            {
+                return ClipboardCaptureStatus.Faulted;
+            }
+
+            if (!_hasEverStarted)
+            {
+                return ClipboardCaptureStatus.Unknown;
+            }
+
+            if (!_isRunning || Volatile.Read(ref _pauseRefCount) > 0)
+            {
+                return ClipboardCaptureStatus.Paused;
+            }
+
+            return ClipboardCaptureStatus.Listening;
+        }
+    }
+
+    public bool IsPrivacyShieldEnabled
+    {
+        get => _isPrivacyShieldEnabled;
+        set => _isPrivacyShieldEnabled = value;
+    }
+
+    public IReadOnlyCollection<string> AdditionalBlockedProcesses
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _additionalBlockedProcesses.ToArray();
+            }
+        }
+    }
+
     public event EventHandler<ClipboardCapturedItem>? ClipboardChanged;
+    public event EventHandler<ClipboardPrivacyBlockedEventArgs>? SensitiveClipboardBlocked;
 
     public ClipboardMonitorService(IClipboardEngine clipboardEngine, string? clipboardMediaDirectory = null)
     {
@@ -35,6 +85,20 @@ public sealed class ClipboardMonitorService : IClipboardMonitorService
         _clipboardMediaDirectory = string.IsNullOrWhiteSpace(clipboardMediaDirectory)
             ? null
             : clipboardMediaDirectory.Trim();
+    }
+
+    public void SetAdditionalBlockedProcesses(IEnumerable<string>? processNames)
+    {
+        string[] normalized = processNames is null
+            ? []
+            : processNames.Where(static p => !string.IsNullOrWhiteSpace(p))
+                .Select(static p => p.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+        lock (_sync)
+        {
+            _additionalBlockedProcesses = normalized;
+        }
     }
 
     public void Start()
@@ -58,6 +122,8 @@ public sealed class ClipboardMonitorService : IClipboardMonitorService
                     _lastObservedSequence = _clipboardEngine.GetSequenceNumber();
                     var cts = new CancellationTokenSource();
                     _runCts = cts;
+                    _isFaulted = false;
+                    _hasEverStarted = true;
                     _isRunning = true;
 
                     var thread = new Thread(() => MonitorLoop(cts))
@@ -104,9 +170,14 @@ public sealed class ClipboardMonitorService : IClipboardMonitorService
         {
             if (!_isRunning && _workerThread is null)
             {
+                if (_hasEverStarted)
+                {
+                    _isFaulted = false;
+                }
                 return;
             }
             _isRunning = false;
+            _isFaulted = false;
             cts = _runCts;
             thread = _workerThread;
             _runCts = null;
@@ -163,11 +234,13 @@ public sealed class ClipboardMonitorService : IClipboardMonitorService
     {
         CancellationToken ct = cts.Token;
         int backoffIndex = 0;
+        int consecutiveErrors = 0;
 
         try
         {
             while (!ct.IsCancellationRequested)
             {
+                // Strict K8: while paused, never read clipboard and never fabricate privacy blocks.
                 if (Volatile.Read(ref _pauseRefCount) > 0)
                 {
                     if (WaitOrCancelled(ct, BackoffIntervalsMs[0]))
@@ -207,14 +280,30 @@ public sealed class ClipboardMonitorService : IClipboardMonitorService
                 }
 
                 ClipboardCapturedItem? captured = null;
+                ClipboardPrivacyBlockedEventArgs? blockedEvent = null;
                 bool gateAcquired = false;
                 try
                 {
                     _readerGate.Wait(ct);
                     gateAcquired = true;
-                    if (!ct.IsCancellationRequested && Volatile.Read(ref _pauseRefCount) == 0)
+                    if (!ct.IsCancellationRequested && _isRunning && Volatile.Read(ref _pauseRefCount) == 0)
                     {
-                        captured = _clipboardEngine.ReadCurrentItem();
+                        if (_isPrivacyShieldEnabled && TryEvaluatePrivacyShield(out string? reason, out string? sourceProcess))
+                        {
+                            // Sensitive clipboard detected: skip ReadCurrentItem() completely so secrets
+                            // never enter managed text memory or pi.db.
+                            blockedEvent = new ClipboardPrivacyBlockedEventArgs(
+                                reason ?? "SensitiveClipboard",
+                                sourceProcess,
+                                DateTimeOffset.UtcNow);
+                        }
+                        else
+                        {
+                            captured = _clipboardEngine.ReadCurrentItem();
+                        }
+
+                        consecutiveErrors = 0;
+                        _isFaulted = false;
                     }
                 }
                 catch (OperationCanceledException)
@@ -223,7 +312,12 @@ public sealed class ClipboardMonitorService : IClipboardMonitorService
                 }
                 catch
                 {
-                    // Transient clipboard lock contention; retry on next poll.
+                    // Transient clipboard lock contention; escalate CaptureStatus to Faulted only on sustained failures.
+                    consecutiveErrors++;
+                    if (consecutiveErrors >= ConsecutiveReadErrorsForFaulted)
+                    {
+                        _isFaulted = true;
+                    }
                     backoffIndex = 0;
                     if (WaitOrCancelled(ct, BackoffIntervalsMs[0]))
                     {
@@ -239,11 +333,27 @@ public sealed class ClipboardMonitorService : IClipboardMonitorService
                     }
                 }
 
-                if (captured is not null && !ct.IsCancellationRequested && Volatile.Read(ref _pauseRefCount) == 0)
+                if (blockedEvent is not null)
+                {
+                    // K8 double-check: emit SensitiveClipboardBlocked strictly while Listening.
+                    if (!ct.IsCancellationRequested && _isRunning && Volatile.Read(ref _pauseRefCount) == 0)
+                    {
+                        backoffIndex = 0;
+                        SafeInvokePrivacyBlocked(blockedEvent);
+                    }
+
+                    if (WaitOrCancelled(ct, BackoffIntervalsMs[0]))
+                    {
+                        break;
+                    }
+                    continue;
+                }
+
+                if (captured is not null && !ct.IsCancellationRequested && _isRunning && Volatile.Read(ref _pauseRefCount) == 0)
                 {
                     captured = PersistImageIfConfigured(captured);
                     backoffIndex = 0;
-                    ClipboardChanged?.Invoke(this, captured);
+                    SafeInvokeClipboardChanged(captured);
                     if (WaitOrCancelled(ct, BackoffIntervalsMs[0]))
                     {
                         break;
@@ -263,6 +373,11 @@ public sealed class ClipboardMonitorService : IClipboardMonitorService
                 }
             }
         }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            _isFaulted = true;
+            _isRunning = false;
+        }
         finally
         {
             lock (_sync)
@@ -279,6 +394,55 @@ public sealed class ClipboardMonitorService : IClipboardMonitorService
 
             // Worker owns disposal of its own per-run CTS so Stop() never disposes it out from under WaitHandle.
             cts.Dispose();
+        }
+    }
+
+    private bool TryEvaluatePrivacyShield(out string? reason, out string? sourceProcess)
+    {
+        if (PrivacyCheckOverrideForTesting is not null)
+        {
+            (bool blocked, string? overrideReason, string? overrideProc) = PrivacyCheckOverrideForTesting();
+            reason = overrideReason;
+            sourceProcess = overrideProc;
+            return blocked;
+        }
+
+        if (_clipboardEngine is ClipboardEngine win32Engine)
+        {
+            string[] extra;
+            lock (_sync)
+            {
+                extra = _additionalBlockedProcesses;
+            }
+            return win32Engine.TryInspectSensitiveClipboard(out reason, out sourceProcess, extra);
+        }
+
+        reason = null;
+        sourceProcess = null;
+        return false;
+    }
+
+    private void SafeInvokeClipboardChanged(ClipboardCapturedItem item)
+    {
+        try
+        {
+            ClipboardChanged?.Invoke(this, item);
+        }
+        catch
+        {
+            // Isolate subscriber faults from killing the clipboard monitor loop.
+        }
+    }
+
+    private void SafeInvokePrivacyBlocked(ClipboardPrivacyBlockedEventArgs args)
+    {
+        try
+        {
+            SensitiveClipboardBlocked?.Invoke(this, args);
+        }
+        catch
+        {
+            // Isolate subscriber faults from killing the clipboard monitor loop.
         }
     }
 

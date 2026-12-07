@@ -1,0 +1,163 @@
+<Window x:Class="PressInsert.App.Views.CaretAutocompleteWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:infra="clr-namespace:PressInsert.App.Infrastructure"
+        xmlns:automation="clr-namespace:System.Windows.Automation;assembly=PresentationCore"
+        automation:AutomationProperties.AutomationId="CaretAutocompleteWindow"
+        Title="{DynamicResource Str.Caret.Title}"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ResizeMode="NoResize"
+        Topmost="True"
+        ShowActivated="False"
+        ShowInTaskbar="False"
+        Focusable="False"
+        SizeToContent="Height"
+        Width="376"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Ideal"
+        FontFamily="{StaticResource UiFontFamily}">
+
+    <Window.Resources>
+        <infra:BoolToVisibilityConverter x:Key="BoolToVis" />
+    </Window.Resources>
+
+    <Border Margin="8"
+            Background="{DynamicResource CardBackgroundBrush}"
+            BorderBrush="{DynamicResource BorderStrongBrush}"
+            BorderThickness="1"
+            CornerRadius="12"
+            ClipToBounds="True">
+        <Border.Effect>
+            <DropShadowEffect BlurRadius="22" ShadowDepth="6" Direction="270" Opacity="0.26" Color="#000000" />
+        </Border.Effect>
+
+        <StackPanel>
+            <!-- Header -->
+            <Border Background="{DynamicResource SurfaceBrush}"
+                    BorderBrush="{DynamicResource BorderSubtleBrush}"
+                    BorderThickness="0,0,0,1"
+                    Padding="12,8">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Right"
+                               Text="{Binding ModeLabel}"
+                               FontSize="11.5"
+                               Foreground="{DynamicResource ForegroundSecondaryBrush}"
+                               VerticalAlignment="Center"
+                               Margin="8,0,0,0" />
+                    <TextBlock Text="{Binding RawExpression}"
+                               FontFamily="{StaticResource MonoFontFamily}"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource AccentTextBrush}"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center"
+                               automation:AutomationProperties.AutomationId="CaretExpressionText" />
+                </DockPanel>
+            </Border>
+
+            <!-- Safety / Syntax Warning Banner -->
+            <Border Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}"
+                    Background="{DynamicResource DestructiveSoftBrush}"
+                    BorderBrush="{DynamicResource DestructiveBrush}"
+                    BorderThickness="0,0,0,1"
+                    Padding="12,6">
+                <TextBlock Text="{Binding ErrorMessage}"
+                           FontSize="11.5"
+                           FontWeight="Medium"
+                           Foreground="{DynamicResource DestructiveBrush}"
+                           TextWrapping="Wrap"
+                           automation:AutomationProperties.AutomationId="CaretErrorText" />
+            </Border>
+
+            <!-- Candidate List (Max 5 items, Auto-Suggested vs Explicitly User-Confirmed visually distinct) -->
+            <ItemsControl ItemsSource="{Binding Candidates}"
+                          Margin="4"
+                          automation:AutomationProperties.AutomationId="CaretCandidateList">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border x:Name="RowBd"
+                                CornerRadius="2"
+                                BorderThickness="1"
+                                BorderBrush="Transparent"
+                                Background="Transparent"
+                                Padding="10,7"
+                                Margin="0,1"
+                                Cursor="Hand"
+                                MouseLeftButtonDown="OnCandidateMouseLeftButtonDown">
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                                    <TextBlock x:Name="StateTag"
+                                               FontSize="11"
+                                               FontWeight="SemiBold"
+                                               Margin="0,0,6,0"
+                                               VerticalAlignment="Center"
+                                               Visibility="Collapsed" />
+                                    <TextBlock Text="{Binding ModalityLabel}"
+                                               FontSize="11"
+                                               Foreground="{DynamicResource ForegroundSecondaryBrush}"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding AliasDisplay}"
+                                               FontFamily="{StaticResource MonoFontFamily}"
+                                               FontSize="12"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource AccentTextBrush}"
+                                               Margin="0,0,8,0"
+                                               VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding Summary}"
+                                               FontSize="12"
+                                               Foreground="{DynamicResource ForegroundBrush}"
+                                               TextTrimming="CharacterEllipsis"
+                                               MaxWidth="172"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+                        <DataTemplate.Triggers>
+                            <DataTrigger Binding="{Binding IsAutoSuggested}" Value="True">
+                                <Setter TargetName="RowBd" Property="Background" Value="{DynamicResource SurfaceBrush}" />
+                                <Setter TargetName="RowBd" Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+                                <Setter TargetName="StateTag" Property="Text" Value="{DynamicResource Str.Caret.AutoSuggestTag}" />
+                                <Setter TargetName="StateTag" Property="Foreground" Value="{DynamicResource ForegroundVariantBrush}" />
+                                <Setter TargetName="StateTag" Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding IsUserConfirmed}" Value="True">
+                                <Setter TargetName="RowBd" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                                <Setter TargetName="RowBd" Property="BorderBrush" Value="{DynamicResource AccentBorderBrush}" />
+                                <Setter TargetName="StateTag" Property="Text" Value="{DynamicResource Str.Caret.ConfirmedTag}" />
+                                <Setter TargetName="StateTag" Property="Foreground" Value="{DynamicResource AccentTextBrush}" />
+                                <Setter TargetName="StateTag" Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                        </DataTemplate.Triggers>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <!-- Footer -->
+            <Border Background="{DynamicResource SurfaceBrush}"
+                    BorderBrush="{DynamicResource BorderSubtleBrush}"
+                    BorderThickness="0,1,0,0"
+                    Padding="12,6">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Right"
+                               Text="{Binding CountDisplay}"
+                               FontFamily="{StaticResource MonoFontFamily}"
+                               FontSize="11"
+                               Foreground="{DynamicResource ForegroundSecondaryBrush}"
+                               VerticalAlignment="Center"
+                               Margin="8,0,0,0" />
+                    <TextBlock Text="{DynamicResource Str.Caret.Hint}"
+                               FontSize="11"
+                               Foreground="{DynamicResource ForegroundSecondaryBrush}"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center" />
+                </DockPanel>
+            </Border>
+        </StackPanel>
+    </Border>
+</Window>

@@ -1,4 +1,6 @@
 using PressInsert.Core.Contracts;
+using PressInsert.Core.Insertion;
+using PressInsert.Core.Ocr;
 
 namespace PressInsert.App.Bootstrap;
 
@@ -14,6 +16,8 @@ public interface IAppServices : IDisposable
     IInsertSequencePlanner InsertPlanner { get; }
     IArchiveService ArchiveService { get; }
     IFindLostFilesService FindLostFilesService { get; }
+    OcrIndexStore OcrIndexStore { get; }
+    PasteStackState PasteStack { get; }
 
     IClipboardEngine ClipboardEngine { get; }
     IClipboardMonitorService ClipboardMonitor { get; }
@@ -24,6 +28,7 @@ public interface IAppServices : IDisposable
     ISystemTrayService SystemTray { get; }
     IAutoStartService AutoStart { get; }
     IDwmHelper DwmHelper { get; }
+    IOcrService OcrService { get; }
 
     /// <summary>
     /// True when wired to concrete Core + Win32 implementations; false when running

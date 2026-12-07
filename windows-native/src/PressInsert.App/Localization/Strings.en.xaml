@@ -279,4 +279,86 @@
     <sys:String x:Key="Str.Drag.HintMoveToLibrary">➜ Move to "{0}"</sys:String>
     <sys:String x:Key="Str.Drag.HintInsertHere">⇅ Insert here</sys:String>
     <sys:String x:Key="Str.Drag.HintDefault">Drop on a library or between cards</sys:String>
+
+    <!-- v4 Optical Frameless Focal Plane, Chord Assembly Rail, Paste Stack, K8 Status Bar, Quick Look & Caret Popup -->
+    <sys:String x:Key="Str.Search.PlaceholderV4">Search text, pinyin, OCR, or type *-a+b chord...</sys:String>
+    <sys:String x:Key="Str.Layout.NarrowLockedTooltip">Narrow window (≤760px) locks single-column for readability</sys:String>
+    <sys:String x:Key="Str.Card.AddToChord">+ Chord</sys:String>
+    <sys:String x:Key="Str.Card.AddToChordTooltip">Add this item to the Chord Assembly Rail</sys:String>
+    <sys:String x:Key="Str.Card.InChordTooltip">Add this item to the Chord Assembly Rail</sys:String>
+    <sys:String x:Key="Str.Card.QuickLookButton">Quick Look</sys:String>
+    <sys:String x:Key="Str.Card.QuickLookTooltip">Quick Look (Space)</sys:String>
+    <sys:String x:Key="Str.Card.OcrBadge">OCR</sys:String>
+    <sys:String x:Key="Str.Card.ColorSwatchTooltip">Color swatch: {0}</sys:String>
+
+    <sys:String x:Key="Str.Chord.IdleHint">Chord Rail · Ctrl+Click items, click "+ Chord", or type *-a+b above</sys:String>
+    <sys:String x:Key="Str.Chord.ModeTooltip">Switch prefix: *- Multimodal / -- Standard / =- Plain-text &amp; OCR fallback</sys:String>
+    <sys:String x:Key="Str.Chord.ModeMultimodal">Multimodal</sys:String>
+    <sys:String x:Key="Str.Chord.ModeStandard">Standard</sys:String>
+    <sys:String x:Key="Str.Chord.ModePlainText">Plain / OCR</sys:String>
+    <sys:String x:Key="Str.Chord.LaunchCount">Launch {0} (Ctrl+↵)</sys:String>
+    <sys:String x:Key="Str.Chord.BlockedSyntax">Incomplete Syntax (Blocked)</sys:String>
+    <sys:String x:Key="Str.Chord.BlockedUnknown">Unknown Alias (Blocked)</sys:String>
+    <sys:String x:Key="Str.Chord.ToQueue">Queue</sys:String>
+    <sys:String x:Key="Str.Chord.ToQueueTooltip">Load current chord sequence into Paste Stack FIFO queue</sys:String>
+    <sys:String x:Key="Str.Chord.MoveLeftTooltip">Move earlier</sys:String>
+    <sys:String x:Key="Str.Chord.MoveRightTooltip">Move later</sys:String>
+    <sys:String x:Key="Str.Chord.RemoveTooltip">Remove from chord</sys:String>
+    <sys:String x:Key="Str.Chord.ErrorSyntaxPrefix">Syntax error: {0} (launch blocked)</sys:String>
+    <sys:String x:Key="Str.Chord.ErrorUnknownPrefix">Unknown alias {0}: launch blocked; fix or remove unknown token</sys:String>
+    <sys:String x:Key="Str.Chord.SyntaxEmptySegment">Expression contains an empty segment (leading + or consecutive ++)</sys:String>
+    <sys:String x:Key="Str.Chord.SyntaxTrailingPlus">Expression ends with an unclosed + separator</sys:String>
+    <sys:String x:Key="Str.Chord.SyntaxMissingAlias">Expression is missing an item alias or ID</sys:String>
+
+    <sys:String x:Key="Str.PasteStack.Empty">Paste Stack: Empty</sys:String>
+    <sys:String x:Key="Str.PasteStack.Armed">Paste Stack: Armed {0}/{1}</sys:String>
+    <sys:String x:Key="Str.PasteStack.Exhausted">Paste Stack: Exhausted &amp; Stopped ({0}/{0})</sys:String>
+    <sys:String x:Key="Str.PasteStack.PopNext">Paste Next ({0}/{1})</sys:String>
+    <sys:String x:Key="Str.PasteStack.ExhaustedButton">Queue Exhausted</sys:String>
+    <sys:String x:Key="Str.PasteStack.Reset">Reload</sys:String>
+    <sys:String x:Key="Str.PasteStack.Clear">Clear Queue</sys:String>
+    <sys:String x:Key="Str.PasteStack.Enqueued">Loaded {0} item(s) into Paste Stack</sys:String>
+    <sys:String x:Key="Str.PasteStack.EnqueuedPlain">Loaded {0} item(s) into Paste Stack (preserving =- plain/OCR mode)</sys:String>
+    <sys:String x:Key="Str.PasteStack.ExhaustedToast">Paste Stack exhausted and stopped (will not loop back to #1)</sys:String>
+    <sys:String x:Key="Str.PasteStack.PoppedToast">Pasted #{0} ({1} remaining) · Original clipboard restored</sys:String>
+
+    <sys:String x:Key="Str.K8.CaptureListening">Listening</sys:String>
+    <sys:String x:Key="Str.K8.CapturePaused">Paused</sys:String>
+    <sys:String x:Key="Str.K8.CaptureFaulted">Capture Faulted</sys:String>
+    <sys:String x:Key="Str.K8.CaptureUnknown">Capture Unknown</sys:String>
+    <sys:String x:Key="Str.K8.PrivacyReady">Privacy: Ready</sys:String>
+    <sys:String x:Key="Str.K8.PrivacyReadyCount">Privacy: Ready ({0} blocked)</sys:String>
+    <sys:String x:Key="Str.K8.PrivacyBlocked">Blocked {0} (not saved · {1})</sys:String>
+    <sys:String x:Key="Str.K8.PrivacyUnknown">Privacy: Unknown</sys:String>
+    <sys:String x:Key="Str.K8.ClipboardGuardReady">Clipboard Guarded</sys:String>
+    <sys:String x:Key="Str.K8.ClipboardGuardRestored">Inserted · Clipboard Restored</sys:String>
+    <sys:String x:Key="Str.K8.ClipboardGuardDegraded">Plain/OCR Fallback · Guarded</sys:String>
+    <sys:String x:Key="Str.K8.ClipboardGuardBlocked">Blocked · Clipboard Untouched</sys:String>
+
+    <sys:String x:Key="Str.QuickLook.Title">Quick Look</sys:String>
+    <sys:String x:Key="Str.QuickLook.CloseHint">Close (Space / Esc)</sys:String>
+    <sys:String x:Key="Str.QuickLook.NoAlias">No Alias</sys:String>
+    <sys:String x:Key="Str.QuickLook.OcrHeader">Offline OCR Text</sys:String>
+    <sys:String x:Key="Str.QuickLook.CopyOcr">Copy OCR Text</sys:String>
+    <sys:String x:Key="Str.QuickLook.OcrCopied">Copied offline OCR text</sys:String>
+    <sys:String x:Key="Str.QuickLook.OcrPending">Recognizing image text via Windows Offline OCR...</sys:String>
+    <sys:String x:Key="Str.QuickLook.OcrEmpty">No recognizable text found or Windows OCR unavailable</sys:String>
+    <sys:String x:Key="Str.QuickLook.TemplateVarsHeader">Live Template Evaluation</sys:String>
+    <sys:String x:Key="Str.QuickLook.ClipboardSource">Live {{clipboard}} Source</sys:String>
+    <sys:String x:Key="Str.QuickLook.ClipboardEmpty">(Clipboard currently has no text)</sys:String>
+    <sys:String x:Key="Str.QuickLook.LivePreview">Live Evaluated Preview (with {{cursor}} anchor)</sys:String>
+    <sys:String x:Key="Str.QuickLook.CursorPin">Cursor</sys:String>
+    <sys:String x:Key="Str.QuickLook.AddChord">+ Add to Chord</sys:String>
+    <sys:String x:Key="Str.QuickLook.DegradeLaunch">=- Plain / OCR Launch</sys:String>
+    <sys:String x:Key="Str.QuickLook.FireNow">Launch Now</sys:String>
+    <sys:String x:Key="Str.QuickLook.ColorLabel">Color Swatch</sys:String>
+
+    <sys:String x:Key="Str.Caret.Title">Alias Candidates</sys:String>
+    <sys:String x:Key="Str.Caret.Hint">↑↓ Select · Tab Complete · + Chain · Enter Insert · Esc Close</sys:String>
+    <sys:String x:Key="Str.Caret.Count">{0} items</sys:String>
+    <sys:String x:Key="Str.Caret.AutoSuggestTag">Suggested</sys:String>
+    <sys:String x:Key="Str.Caret.ConfirmedTag">Confirmed</sys:String>
+    <sys:String x:Key="Str.Caret.NonExactWarn">Not exact alias --{0}: select with ↑↓ (Enter blocked to prevent misfire)</sys:String>
+    <sys:String x:Key="Str.Caret.UnknownWarn">Unknown alias --{0} (Enter blocked; no fuzzy misfire)</sys:String>
+    <sys:String x:Key="Str.Caret.SyntaxWarn">Syntax error: empty segment or unclosed + (Enter blocked)</sys:String>
 </ResourceDictionary>

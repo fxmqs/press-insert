@@ -6,13 +6,15 @@ using PressInsert.App.Themes;
 using PressInsert.App.ViewModels;
 using PressInsert.App.Views;
 using PressInsert.Core.Contracts;
+using PressInsert.Core.Parsing;
 using PressInsert.Win32;
 
 namespace PressInsert.App.Services;
 
 /// <summary>
 /// Application-level orchestrator connecting Win32 global hooks, hotkeys, system tray,
-/// clipboard monitoring, Direct Insert Phase 1 -> Phase 2 template prompting, and MainWindow.
+/// clipboard monitoring, privacy shield telemetry, non-activating caret autocomplete popup,
+/// Direct Insert Phase 1 -> Phase 2 template prompting, and MainWindow.
 /// </summary>
 public sealed class AppController : IDisposable
 {
@@ -25,6 +27,9 @@ public sealed class AppController : IDisposable
     private readonly TemplateSessionMemory _templateMemory;
     private readonly MainViewModel _mainViewModel;
     private readonly MainWindow _mainWindow;
+    private readonly CaretAutocompleteViewModel _caretViewModel;
+    private CaretAutocompleteWindow? _caretWindow;
+    private nint _caretTargetHwnd;
     private readonly SystemTrayService? _winTray;
     private bool _disposed;
 
@@ -65,18 +70,24 @@ public sealed class AppController : IDisposable
 
         _mainWindow = new MainWindow(_mainViewModel);
         _mainViewModel.PromptTemplateVariablesAsync = PromptTemplateVariablesOnUiThreadAsync;
+        _mainViewModel.PromptTemplateVariableSpecsAsync = PromptTemplateVariableSpecsOnUiThreadAsync;
         _mainViewModel.WindowBehaviorChanged = OnWindowBehaviorChanged;
         _mainViewModel.SettingsApplied = OnSettingsApplied;
         _mainViewModel.MinimizeAfterInsertRequested = () => _mainWindow.HideToTray();
+
+        _caretViewModel = new CaretAutocompleteViewModel(_localization);
 
         WireBackgroundServices(settings);
     }
 
     public MainWindow MainWindow => _mainWindow;
+    public MainViewModel MainViewModel => _mainViewModel;
+    public CaretAutocompleteViewModel CaretAutocompleteViewModel => _caretViewModel;
 
-    public void Start()
+    public void Start(string[]? startupArgs = null)
     {
         var settings = _mainViewModel.Settings;
+        var startupOptions = StartupOptions.Parse(startupArgs);
         var isE2E = SingleInstanceGuard.IsDesktopE2EMode();
 
         // Tray icon
@@ -116,22 +127,35 @@ public sealed class AppController : IDisposable
         }
         else if (settings.ClipboardMonitoringEnabled)
         {
-            _services.ClipboardMonitor.Start();
+            try
+            {
+                _services.ClipboardMonitor.Start();
+            }
+            catch (Exception ex)
+            {
+                _logger.Warn("Clipboard", $"ClipboardMonitor failed to start ({ex.GetType().Name}).");
+                _mainViewModel.ReportCaptureFault();
+            }
         }
 
-        if (!settings.StartMinimized)
+        _mainViewModel.RefreshCaptureStatusFromService();
+
+        if (!startupOptions.ShouldStartMinimized(settings.StartMinimized))
         {
             _mainWindow.ShowAndActivate();
         }
         else
         {
-            _logger.Info("App", "Started minimized to system tray.");
+            _logger.Info(
+                "App",
+                $"Started minimized to system tray (autostart={startupOptions.IsAutoStartLaunch}, minimizedFlag={startupOptions.IsExplicitMinimized}).");
         }
     }
 
     public void RequestShutdown()
     {
         _logger.Info("App", "Explicit shutdown requested.");
+        HideCaretPopup();
         _mainWindow.AllowFinalClose();
         _mainWindow.Close();
         Application.Current?.Shutdown();
@@ -150,6 +174,7 @@ public sealed class AppController : IDisposable
         _services.ForegroundTracker.ExternalTargetChanged += OnExternalTargetChanged;
         _services.ClipboardMonitor.ClipboardChanged += OnClipboardChanged;
         _services.KeyboardHook.DirectTriggerDetected += OnDirectTriggerDetected;
+        _services.KeyboardHook.TriggerBufferChanged += OnTriggerBufferChanged;
 
         _mainWindow.ApplyWindowBehavior(settings.WindowBehavior);
     }
@@ -163,6 +188,7 @@ public sealed class AppController : IDisposable
     private void OnSettingsApplied(AppSettingsSnapshot snapshot)
     {
         _winTray?.UpdateAutoStartState(snapshot.AutoStartEnabled);
+        _mainViewModel.RefreshCaptureStatusFromService();
     }
 
     private void OnTrayAutoStartChangeRequested(object? sender, bool enabled)
@@ -179,14 +205,22 @@ public sealed class AppController : IDisposable
     private void OnShowMainWindowRequested(object? sender, EventArgs e)
     {
         CaptureExternalTargetSynchronously();
-        RunOnUiThread(() => _mainWindow.ShowAndActivate());
+        RunOnUiThread(() =>
+        {
+            HideCaretPopup();
+            _mainWindow.ShowAndActivate();
+        });
     }
 
     private void OnGlobalInsertHotkeyPressed(object? sender, EventArgs e)
     {
         // Synchronously capture the active external foreground window BEFORE MainWindow steals focus.
         CaptureExternalTargetSynchronously();
-        RunOnUiThread(() => _mainWindow.ShowAndActivate());
+        RunOnUiThread(() =>
+        {
+            HideCaretPopup();
+            _mainWindow.ShowAndActivate();
+        });
     }
 
     private void OnExternalTargetChanged(object? sender, TargetWindowSnapshot snapshot)
@@ -234,20 +268,124 @@ public sealed class AppController : IDisposable
         }
     }
 
+    private void OnTriggerBufferChanged(object? sender, TriggerBufferChangedEventArgs e)
+    {
+        RunOnUiThread(() =>
+        {
+            if (_disposed) return;
+
+            if (string.IsNullOrEmpty(e.Buffer) || e.PrefixMode is null)
+            {
+                HideCaretPopup();
+                return;
+            }
+
+            if (e.ForegroundHwnd != nint.Zero && _services.ForegroundTracker.IsOwnProcessWindow(e.ForegroundHwnd))
+            {
+                HideCaretPopup();
+                return;
+            }
+
+            var allContents = _services.Database.GetAllContents();
+            var shown = _caretViewModel.UpdateFromTriggerBuffer(
+                e.Buffer,
+                allContents,
+                _mainViewModel.MatchesCaretCandidate,
+                _mainViewModel.FormatCaretCandidateSummary,
+                MainViewModel.GetRecordModalityShortTag);
+
+            if (!shown)
+            {
+                HideCaretPopup();
+                return;
+            }
+
+            _caretTargetHwnd = e.ForegroundHwnd;
+            var target = e.ForegroundHwnd != nint.Zero
+                ? _services.ForegroundTracker.CaptureWindowInfo(e.ForegroundHwnd)
+                : (_services.ForegroundTracker.CurrentTarget ?? _services.ForegroundTracker.CaptureForegroundWindow());
+            var caretRect = _services.ForegroundTracker.TryGetCaretOrFocusRect(target);
+            var workArea = target.MonitorWorkArea ?? _services.ForegroundTracker.TryGetMonitorWorkArea(target.WindowHandle);
+
+            EnsureCaretWindow().ShowWithoutActivating(caretRect, workArea);
+        });
+    }
+
+    private CaretAutocompleteWindow EnsureCaretWindow()
+    {
+        if (_caretWindow is not null) return _caretWindow;
+        _caretWindow = new CaretAutocompleteWindow(_caretViewModel, _services.DwmHelper);
+        _caretWindow.CandidateClicked += OnCaretCandidateClicked;
+        return _caretWindow;
+    }
+
+    private void HideCaretPopup()
+    {
+        _caretViewModel.Close();
+        _caretWindow?.HidePopup();
+    }
+
+    private async void OnCaretCandidateClicked(object? sender, CaretCandidateViewModel candidate)
+    {
+        var rawExpr = _caretViewModel.RawExpression;
+        var prefix = string.IsNullOrEmpty(_caretViewModel.ModePrefix) ? "--" : _caretViewModel.ModePrefix;
+        var targetHwnd = _caretTargetHwnd;
+
+        HideCaretPopup();
+        _services.KeyboardHook.ClearBuffer();
+
+        if (string.IsNullOrEmpty(rawExpr)) return;
+
+        try
+        {
+            // Build the final token sequence replacing only the trailing fragment with the user-confirmed candidate.
+            var body = rawExpr.Length >= 2 ? rawExpr[2..] : string.Empty;
+            var parts = body.Split(['+', ',']);
+            var tokens = new List<RapidToken>();
+            for (var i = 0; i < parts.Length - 1; i++)
+            {
+                var p = parts[i].Trim();
+                if (string.IsNullOrEmpty(p)) continue;
+                tokens.Add(long.TryParse(p, out var id) ? RapidToken.FromId(id) : RapidToken.FromAlias(p));
+            }
+            tokens.Add(!string.IsNullOrWhiteSpace(candidate.Record.RapidAlias)
+                ? RapidToken.FromAlias(candidate.Record.RapidAlias!)
+                : RapidToken.FromId(candidate.Record.RapidId));
+
+            var expression = new ParsedTriggerExpression(prefix, tokens, rawExpr.EnumerateRunes().Count());
+            var target = targetHwnd != nint.Zero
+                ? _services.ForegroundTracker.CaptureWindowInfo(targetHwnd)
+                : (_services.ForegroundTracker.CurrentTarget ?? _services.ForegroundTracker.CaptureForegroundWindow());
+
+            var result = await _services.PasteExecutor.ExecuteDirectInsertWithSpecsAsync(
+                expression,
+                target,
+                (specs, snapshot) => PromptTemplateVariableSpecsOnUiThreadAsync(specs, snapshot));
+
+            RunOnUiThread(() => _mainViewModel.HandleInsertResult(result, RapidExpressionParser.ParseTriggerMode(prefix)));
+        }
+        catch (Exception ex)
+        {
+            _logger.Error("CaretAutocomplete", "Caret candidate direct insert failed", ex);
+            RunOnUiThread(() => _sound.PlayCancel());
+        }
+    }
+
     private async void OnDirectTriggerDetected(object? sender, DirectTriggerDetectedEventArgs e)
     {
+        RunOnUiThread(HideCaretPopup);
         try
         {
             var target = e.ForegroundHwnd != nint.Zero
                 ? _services.ForegroundTracker.CaptureWindowInfo(e.ForegroundHwnd)
                 : (_services.ForegroundTracker.CurrentTarget ?? _services.ForegroundTracker.CaptureForegroundWindow());
 
-            var result = await _services.PasteExecutor.ExecuteDirectInsertAsync(
+            var result = await _services.PasteExecutor.ExecuteDirectInsertWithSpecsAsync(
                 e.Expression,
                 target,
-                (vars, snapshot) => PromptTemplateVariablesOnUiThreadAsync(vars, snapshot));
+                (specs, snapshot) => PromptTemplateVariableSpecsOnUiThreadAsync(specs, snapshot));
 
-            RunOnUiThread(() => _mainViewModel.HandleInsertResult(result));
+            RunOnUiThread(() => _mainViewModel.HandleInsertResult(result, e.Expression.Mode));
         }
         catch (Exception ex)
         {
@@ -258,6 +396,14 @@ public sealed class AppController : IDisposable
 
     private Task<IReadOnlyDictionary<string, string>?> PromptTemplateVariablesOnUiThreadAsync(
         IReadOnlyList<string> variables,
+        TargetWindowSnapshot? targetSnapshot)
+    {
+        var specs = variables.Select(v => new TemplateVariableSpec(v, null, [])).ToList();
+        return PromptTemplateVariableSpecsOnUiThreadAsync(specs, targetSnapshot);
+    }
+
+    private Task<IReadOnlyDictionary<string, string>?> PromptTemplateVariableSpecsOnUiThreadAsync(
+        IReadOnlyList<TemplateVariableSpec> variableSpecs,
         TargetWindowSnapshot? targetSnapshot)
     {
         var tcs = new TaskCompletionSource<IReadOnlyDictionary<string, string>?>(
@@ -275,7 +421,7 @@ public sealed class AppController : IDisposable
                     workArea = _services.ForegroundTracker.TryGetMonitorWorkArea(targetSnapshot.WindowHandle);
                 }
 
-                var vm = new TemplateVariablesViewModel(variables, _templateMemory, targetSnapshot?.WindowTitle);
+                var vm = new TemplateVariablesViewModel(variableSpecs, _templateMemory, targetSnapshot?.WindowTitle);
                 var window = new TemplateVariablesWindow(vm, workArea);
                 _themeManager.ApplyToWindow(window, enableMica: false, roundedCorners: true);
 
@@ -339,6 +485,27 @@ public sealed class AppController : IDisposable
         _services.ForegroundTracker.ExternalTargetChanged -= OnExternalTargetChanged;
         _services.ClipboardMonitor.ClipboardChanged -= OnClipboardChanged;
         _services.KeyboardHook.DirectTriggerDetected -= OnDirectTriggerDetected;
+        _services.KeyboardHook.TriggerBufferChanged -= OnTriggerBufferChanged;
+
+        if (_caretWindow is not null)
+        {
+            _caretWindow.CandidateClicked -= OnCaretCandidateClicked;
+            try { _caretWindow.Close(); } catch { }
+            _caretWindow = null;
+        }
+
+        try
+        {
+            _mainWindow.AllowFinalClose();
+            if (_mainWindow.IsLoaded || _mainWindow.IsVisible)
+            {
+                _mainWindow.Close();
+            }
+        }
+        catch
+        {
+            // Ignore shutdown close errors during test teardown.
+        }
 
         _mainViewModel.Dispose();
         _sound.Dispose();

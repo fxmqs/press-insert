@@ -182,4 +182,9 @@
     <SolidColorBrush x:Key="OledMutedBrush" Color="#939AA8" />
     <SolidColorBrush x:Key="OledMintLedBrush" Color="#2CE59B" />
     <SolidColorBrush x:Key="OledAmberLedBrush" Color="#F5A524" />
+    <SolidColorBrush x:Key="ReticleBrush" Color="{StaticResource AccentPrimaryColor}" />
+    <SolidColorBrush x:Key="UnfocusedCardHoverBackgroundBrush" Color="{StaticResource CardHoverBackgroundColor}" />
+    <SolidColorBrush x:Key="DestructiveForegroundBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="SuccessBorderBrush" Color="#A6DFC0" />
+    <SolidColorBrush x:Key="WarningBorderBrush" Color="#E6C287" />
 </ResourceDictionary>

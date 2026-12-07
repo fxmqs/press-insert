@@ -458,4 +458,210 @@ public sealed class ScreenshotCaptureTests(WpfStaTestHost host)
         using var fs = new FileStream(filePath, FileMode.Create, FileAccess.Write, FileShare.None);
         encoder.Save(fs);
     }
+
+    [Fact]
+    public async Task RenderV4Visuals_ProducesNonBlankHiDpiBitmaps_AndSavesWhenEnvConfigured()
+    {
+        await host.RunAsync(async () =>
+        {
+            var v4Dir = Environment.GetEnvironmentVariable("PRESSINSERT_CAPTURE_V4_DIR");
+            var shouldSave = !string.IsNullOrWhiteSpace(v4Dir);
+            if (shouldSave)
+            {
+                Directory.CreateDirectory(v4Dir!);
+            }
+
+            using var services = new TestAppServices();
+            services.ClipboardMonitorSpy.Start();
+            var loc = new LocalizationService();
+            loc.ApplyLocale("zh-CN");
+            var theme = new ThemeManager(services.DwmHelper, services.Logger);
+            theme.Apply(AppThemeMode.Light, AppSkin.Original);
+            var sound = new SoundFeedbackService(services.Logger) { IsEnabled = false };
+            var thumbs = new ThumbnailLoader();
+            var memory = new TemplateSessionMemory();
+
+            var vm = new MainViewModel(services, theme, loc, sound, thumbs, memory, services.Logger);
+            vm.Initialize();
+
+            try
+            {
+                var pngPath = WpfStaTestHost.CreateSamplePreviewPng(Path.Combine(services.TempRoot, "invoice-receipt.png"), 360, 220);
+                var pdfPath = Path.Combine(services.TempRoot, "press-insert-v4-spec.pdf");
+                File.WriteAllBytes(pdfPath, new byte[24576]);
+                services.OcrIndexStore.SetText(pngPath, "增值税电子发票 金额 ¥8,800.00 项目：企业软件授权");
+
+                vm.CreateLibrary("发布工作台");
+                var libId = vm.SelectedLibrary!.Id;
+                vm.CreateLibrary("设计色板");
+                vm.CreateLibrary("常用模板");
+
+                var cIntro = services.Database.CreateContent(new CreateContentRequest(
+                    LibraryId: libId,
+                    ContentType: ContentType.Text,
+                    TextValue: "欢迎体验 PressInsert v4 光学无框焦点面：聚焦即亮起四角十字准星与唯一主 CTA，零噪点高效直达。",
+                    RapidAlias: "intro",
+                    NoteText: "发布会开场白",
+                    Tags: ["v4", "发布"],
+                    IsStarred: true));
+
+                var cTpl = services.Database.CreateContent(new CreateContentRequest(
+                    LibraryId: libId,
+                    ContentType: ContentType.Text,
+                    TextValue: "请以{{tone=犀利直接}}的风格用{{lang=中文|英文}}润色以下内容：{{clipboard}}\n补充意见：{{cursor}}",
+                    RapidAlias: "rewrite",
+                    NoteText: "实时模板变量",
+                    Tags: ["AI", "模板"],
+                    IsStarred: true));
+
+                var cColor = services.Database.CreateContent(new CreateContentRequest(
+                    LibraryId: libId,
+                    ContentType: ContentType.Text,
+                    TextValue: "#C23B22",
+                    RapidAlias: "terracotta",
+                    NoteText: "主焦赤陶强调色",
+                    Tags: ["色板"]));
+
+                var cImg = services.Database.CreateContent(new CreateContentRequest(
+                    LibraryId: libId,
+                    ContentType: ContentType.File,
+                    FilePath: pngPath,
+                    RapidAlias: "invoice",
+                    Tags: ["发票", "OCR"]));
+
+                services.Database.CreateContent(new CreateContentRequest(
+                    LibraryId: libId,
+                    ContentType: ContentType.File,
+                    FilePath: pdfPath,
+                    RapidAlias: "spec_pdf",
+                    Tags: ["文档"]));
+
+                vm.ReloadLibrariesAndContents(libId);
+                vm.Toasts.Clear();
+
+                var cardIntro = vm.ContentList.Single(c => c.Id == cIntro.Id);
+                var cardColor = vm.ContentList.Single(c => c.Id == cColor.Id);
+                var cardImg = vm.ContentList.Single(c => c.Id == cImg.Id);
+                vm.HandleCardClick(cardIntro, isCtrl: false, isShift: false);
+
+                for (var i = 0; i < 40 && !cardImg.HasThumbnail; i++)
+                {
+                    await Task.Delay(25);
+                    WpfStaTestHost.PumpDispatcher();
+                }
+
+                var mainWindow = new MainWindow(vm)
+                {
+                    Width = 800,
+                    Height = 960,
+                    WindowStartupLocation = WindowStartupLocation.Manual,
+                    Left = 40,
+                    Top = 20,
+                    ShowActivated = false,
+                };
+
+                try
+                {
+                    // 01: v4 Light Focal Plane (Single Focused Card + Reticle + Smart Cards + K8 Status Bar)
+                    theme.Apply(AppThemeMode.Light, AppSkin.Original);
+                    mainWindow.Show();
+                    await PumpAndLayoutAsync(mainWindow);
+                    EnsureExactClientSize(mainWindow, 800, 960);
+                    await PumpAndLayoutAsync(mainWindow);
+                    var bmpLight = RenderWindowContent(mainWindow, CaptureDpi);
+                    AssertNonBlankBitmap(bmpLight);
+                    if (shouldSave) SavePng(bmpLight, Path.Combine(v4Dir!, "01-v4-light-focal.png"));
+
+                    // 02: v4 Dark Focal Plane
+                    theme.Apply(AppThemeMode.Dark, AppSkin.Original);
+                    await PumpAndLayoutAsync(mainWindow);
+                    var bmpDark = RenderWindowContent(mainWindow, CaptureDpi);
+                    AssertNonBlankBitmap(bmpDark);
+                    if (shouldSave) SavePng(bmpDark, Path.Combine(v4Dir!, "02-v4-dark-focal.png"));
+
+                    // 03: Expanded Magnetic Chord Assembly Rail (Light, K1 ChordFireButton sole terracotta CTA!)
+                    theme.Apply(AppThemeMode.Light, AppSkin.Original);
+                    vm.AddCardToChord(cardIntro);
+                    vm.AddCardToChord(cardColor);
+                    vm.AddCardToChord(cardImg);
+                    await PumpAndLayoutAsync(mainWindow);
+                    var bmpChord = RenderWindowContent(mainWindow, CaptureDpi);
+                    AssertNonBlankBitmap(bmpChord);
+                    if (shouldSave) SavePng(bmpChord, Path.Combine(v4Dir!, "03-v4-chord-rail-active.png"));
+
+                    // 04: Red Hard Validation Block in Chord Rail
+                    vm.SearchQuery = "--intro+unknown_xyz";
+                    await PumpAndLayoutAsync(mainWindow);
+                    var bmpError = RenderWindowContent(mainWindow, CaptureDpi);
+                    AssertNonBlankBitmap(bmpError);
+                    if (shouldSave) SavePng(bmpError, Path.Combine(v4Dir!, "04-v4-chord-rail-error.png"));
+
+                    // 05: Armed Paste Stack FIFO Bar + K8 Privacy Shield Blocked Dim 2
+                    vm.SearchQuery = "=-intro+terracotta";
+                    vm.EnqueueChordToPasteStack();
+                    vm.ClearChordRail();
+                    services.ClipboardMonitorSpy.RaiseSensitiveClipboardBlocked("PasswordManager", "KeePassXC");
+                    vm.Toasts.Clear();
+                    await PumpAndLayoutAsync(mainWindow);
+                    var bmpStack = RenderWindowContent(mainWindow, CaptureDpi);
+                    AssertNonBlankBitmap(bmpStack);
+                    if (shouldSave) SavePng(bmpStack, Path.Combine(v4Dir!, "05-v4-paste-stack-k8.png"));
+
+                    // 07: Narrow 560x560 Auto-Locked Single Column
+                    vm.ClearPasteStack();
+                    vm.Toasts.Clear();
+                    vm.LayoutMode = AppLayoutMode.TwoPaneSplit;
+                    EnsureExactClientSize(mainWindow, 560, 560);
+                    vm.UpdateWindowWidth(560);
+                    await PumpAndLayoutAsync(mainWindow);
+                    var bmpNarrow = RenderWindowContent(mainWindow, CaptureDpi);
+                    AssertNonBlankBitmap(bmpNarrow);
+                    if (shouldSave) SavePng(bmpNarrow, Path.Combine(v4Dir!, "07-v4-narrow-560.png"));
+                }
+                finally
+                {
+                    mainWindow.AllowFinalClose();
+                    mainWindow.Close();
+                }
+
+                // 06: Space Quick Look Live Interactive Template Modal
+                theme.Apply(AppThemeMode.Light, AppSkin.Original);
+                var qlVm = new QuickLookViewModel(
+                    cTpl,
+                    "发布工作台",
+                    services.TemplateEngine,
+                    thumbs,
+                    memory,
+                    loc,
+                    liveClipboardText: "PressInsert 原生架构性能对比数据",
+                    cachedOcrText: null,
+                    colorSwatch: null);
+                var qlWin = new QuickLookWindow(qlVm, loc)
+                {
+                    WindowStartupLocation = WindowStartupLocation.Manual,
+                    Left = 80,
+                    Top = 80,
+                    ShowActivated = false,
+                };
+                try
+                {
+                    qlWin.Show();
+                    await PumpAndLayoutAsync(qlWin);
+                    var bmpQl = RenderDetachedCardOnCanvas(qlWin, 560, 460, CaptureDpi, Color.FromRgb(0xF7, 0xF5, 0xF1));
+                    AssertNonBlankBitmap(bmpQl);
+                    if (shouldSave) SavePng(bmpQl, Path.Combine(v4Dir!, "06-v4-quicklook-template.png"));
+                }
+                finally
+                {
+                    qlWin.Close();
+                }
+            }
+            finally
+            {
+                vm.Dispose();
+                sound.Dispose();
+                theme.Dispose();
+            }
+        });
+    }
 }

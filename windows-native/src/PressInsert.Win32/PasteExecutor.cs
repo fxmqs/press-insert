@@ -31,15 +31,19 @@ public sealed class PasteExecutor : IPasteExecutor
     private readonly IClipboardMonitorService _clipboardMonitor;
     private readonly IForegroundTracker _foregroundTracker;
     private readonly IKeyboardHookService? _keyboardHook;
+    private readonly Func<string, string?>? _defaultOcrTextLookup;
     private readonly InsertTimingConfig _timing;
 
     private int _sessionLock;
+
+    public const int MaxCursorBacksteps = PressInsertConstants.MaxCursorBacksteps;
 
     // Internal test seams so unit tests can exercise full multi-step/duplicate-token paste
     // pipelines without injecting synthetic keyboard events into the host desktop.
     internal Func<int, int, int, bool>? SendBackspacesHook { get; set; }
     internal Func<bool, bool>? SendPasteHook { get; set; }
     internal Func<bool>? SendAltTabHook { get; set; }
+    internal Func<int, int, int, bool>? SendLeftArrowsHook { get; set; }
 
     public PasteExecutor(
         IPressInsertDatabase database,
@@ -49,7 +53,8 @@ public sealed class PasteExecutor : IPasteExecutor
         IClipboardMonitorService clipboardMonitor,
         IForegroundTracker foregroundTracker,
         IKeyboardHookService? keyboardHook = null,
-        InsertTimingConfig? timingConfig = null)
+        InsertTimingConfig? timingConfig = null,
+        Func<string, string?>? ocrTextLookup = null)
     {
         _database = database ?? throw new ArgumentNullException(nameof(database));
         _templateEngine = templateEngine ?? throw new ArgumentNullException(nameof(templateEngine));
@@ -58,6 +63,7 @@ public sealed class PasteExecutor : IPasteExecutor
         _clipboardMonitor = clipboardMonitor ?? throw new ArgumentNullException(nameof(clipboardMonitor));
         _foregroundTracker = foregroundTracker ?? throw new ArgumentNullException(nameof(foregroundTracker));
         _keyboardHook = keyboardHook;
+        _defaultOcrTextLookup = ocrTextLookup;
         // On real Windows desktops, SendInput is asynchronous: give target apps (WinForms/Electron/WPF)
         // enough breathing room to process Ctrl+V before overwriting/restoring the clipboard when using
         // the default production config, while strictly honoring custom overrides (e.g. fast unit tests).
@@ -162,7 +168,48 @@ public sealed class PasteExecutor : IPasteExecutor
         return SendInputsWithRetry(inputs, maxRetries: 1, retryDelayMs: 0);
     }
 
-    public async Task<InsertResult> ExecuteDirectInsertAsync(
+    public bool SendLeftArrows(int count) =>
+        SendLeftArrows(count, _timing.BackspaceRetryMax, _timing.BackspaceRetryDelayMs);
+
+    /// <summary>
+    /// Sends <paramref name="count"/> extended <c>VK_LEFT</c> keystrokes (clamped to <see cref="MaxCursorBacksteps"/>)
+    /// after releasing any held modifiers, used to position the caret for <c>{{cursor}}</c> template placeholders.
+    /// </summary>
+    public bool SendLeftArrows(int count, int maxRetries, int retryDelayMs = 5)
+    {
+        int clamped = Math.Clamp(count, 0, MaxCursorBacksteps);
+        if (SendLeftArrowsHook is not null)
+        {
+            return SendLeftArrowsHook(clamped, maxRetries, retryDelayMs);
+        }
+
+        if (clamped <= 0)
+        {
+            return true;
+        }
+
+        int attempts = Math.Max(1, maxRetries);
+        var inputs = new List<NativeMethods.INPUT>(AllModifierVirtualKeys.Length + (clamped * 2));
+
+        // Release physically held modifiers so Left never turns into Ctrl+Left or Shift+Left.
+        foreach (ushort modVk in AllModifierVirtualKeys)
+        {
+            if ((NativeMethods.GetAsyncKeyState(modVk) & 0x8000) != 0)
+            {
+                inputs.Add(BuildKeyboardInput(modVk, keyUp: true));
+            }
+        }
+
+        for (int i = 0; i < clamped; i++)
+        {
+            inputs.Add(BuildKeyboardInput(NativeMethods.VK_LEFT, keyUp: false, extendedKey: true));
+            inputs.Add(BuildKeyboardInput(NativeMethods.VK_LEFT, keyUp: true, extendedKey: true));
+        }
+
+        return SendInputsWithRetry(inputs.ToArray(), attempts, retryDelayMs);
+    }
+
+    public Task<InsertResult> ExecuteDirectInsertAsync(
         ParsedTriggerExpression trigger,
         TargetWindowSnapshot target,
         Func<IReadOnlyList<string>, TargetWindowSnapshot, Task<IReadOnlyDictionary<string, string>?>> promptTemplateVariables,
@@ -172,6 +219,48 @@ public sealed class PasteExecutor : IPasteExecutor
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(promptTemplateVariables);
 
+        return ExecuteDirectInsertCoreAsync(
+            trigger,
+            target,
+            (matched, effectiveTarget) =>
+            {
+                IReadOnlyList<string> variables = _templateEngine.CollectVariables(trigger.Tokens, matched);
+                return variables.Count > 0
+                    ? () => promptTemplateVariables(variables, effectiveTarget)
+                    : null;
+            },
+            cancellationToken);
+    }
+
+    public Task<InsertResult> ExecuteDirectInsertWithSpecsAsync(
+        ParsedTriggerExpression trigger,
+        TargetWindowSnapshot target,
+        Func<IReadOnlyList<TemplateVariableSpec>, TargetWindowSnapshot, Task<IReadOnlyDictionary<string, string>?>> promptTemplateVariableSpecs,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(trigger);
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(promptTemplateVariableSpecs);
+
+        return ExecuteDirectInsertCoreAsync(
+            trigger,
+            target,
+            (matched, effectiveTarget) =>
+            {
+                IReadOnlyList<TemplateVariableSpec> specs = _templateEngine.CollectVariableSpecs(trigger.Tokens, matched);
+                return specs.Count > 0
+                    ? () => promptTemplateVariableSpecs(specs, effectiveTarget)
+                    : null;
+            },
+            cancellationToken);
+    }
+
+    private async Task<InsertResult> ExecuteDirectInsertCoreAsync(
+        ParsedTriggerExpression trigger,
+        TargetWindowSnapshot target,
+        Func<IReadOnlyList<ContentRecord>, TargetWindowSnapshot, Func<Task<IReadOnlyDictionary<string, string>?>>?> createPromptInvoker,
+        CancellationToken cancellationToken)
+    {
         if (Interlocked.CompareExchange(ref _sessionLock, 1, 0) != 0)
         {
             return InsertResult.Fail(InsertErrorKind.SessionBusy, "Another insertion is already in progress.");
@@ -203,11 +292,15 @@ public sealed class PasteExecutor : IPasteExecutor
                     suppressNotification: true);
             }
 
+            // Capture original clipboard plaintext BEFORE any mutation so {{clipboard}} resolves accurately.
+            string? originalClipboardText = TryReadOriginalClipboardText();
+            var builtInContext = new TemplateBuiltInContext(originalClipboardText, DateTimeOffset.Now);
+
             bool backspacesSent = false;
             IReadOnlyDictionary<string, string> templateValues = new Dictionary<string, string>();
-            IReadOnlyList<string> variables = _templateEngine.CollectVariables(trigger.Tokens, matched);
+            Func<Task<IReadOnlyDictionary<string, string>?>>? promptInvoker = createPromptInvoker(matched, effectiveTarget);
 
-            if (variables.Count > 0)
+            if (promptInvoker is not null)
             {
                 // Erase the trigger token while the destination window still has focus before prompting the user.
                 using (IDisposable? hookSuspend = _keyboardHook?.SuspendCapture())
@@ -229,7 +322,7 @@ public sealed class PasteExecutor : IPasteExecutor
                     }
                 }
 
-                IReadOnlyDictionary<string, string>? prompted = await promptTemplateVariables(variables, effectiveTarget)
+                IReadOnlyDictionary<string, string>? prompted = await promptInvoker()
                     .ConfigureAwait(false);
 
                 if (prompted is null)
@@ -254,7 +347,11 @@ public sealed class PasteExecutor : IPasteExecutor
                     trigger.Tokens,
                     matched,
                     templateValues,
-                    effectiveTarget.IsTerminal);
+                    effectiveTarget.IsTerminal,
+                    trigger.Mode,
+                    builtInContext,
+                    _defaultOcrTextLookup,
+                    out _);
             }
             catch (MissingTemplateVariablesException ex)
             {
@@ -280,7 +377,9 @@ public sealed class PasteExecutor : IPasteExecutor
             }
 
             int backspacesBeforePaste = backspacesSent ? 0 : trigger.TriggerCharCount;
-            return await ExecutePlanInternalAsync(plan, effectiveTarget, backspacesBeforePaste, cancellationToken)
+            // Strictly trust plan.CursorBacksteps (planner intentionally zeroes it when the final step is a file).
+            int cursorBacksteps = Math.Clamp(plan.CursorBacksteps, 0, MaxCursorBacksteps);
+            return await ExecutePlanInternalAsync(plan, effectiveTarget, backspacesBeforePaste, cursorBacksteps, cancellationToken)
                 .ConfigureAwait(false);
         }
         finally
@@ -289,12 +388,31 @@ public sealed class PasteExecutor : IPasteExecutor
         }
     }
 
-    public async Task<InsertResult> ExecuteOrderedInsertAsync(
+    public Task<InsertResult> ExecuteOrderedInsertAsync(
         IReadOnlyList<ContentRecord> orderedContents,
         TargetWindowSnapshot target,
         IReadOnlyDictionary<string, string>? templateValues = null,
         string separator = " ",
         string sentenceEnd = "",
+        CancellationToken cancellationToken = default) =>
+        ExecuteOrderedInsertAsync(
+            orderedContents,
+            target,
+            TriggerMode.Standard,
+            templateValues,
+            separator,
+            sentenceEnd,
+            ocrTextLookup: null,
+            cancellationToken);
+
+    public async Task<InsertResult> ExecuteOrderedInsertAsync(
+        IReadOnlyList<ContentRecord> orderedContents,
+        TargetWindowSnapshot target,
+        TriggerMode mode,
+        IReadOnlyDictionary<string, string>? templateValues = null,
+        string separator = " ",
+        string sentenceEnd = "",
+        Func<string, string?>? ocrTextLookup = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(orderedContents);
@@ -320,19 +438,21 @@ public sealed class PasteExecutor : IPasteExecutor
                     "Target application is unavailable. Focus the destination application, then return to PressInsert and try again.");
             }
 
-            IReadOnlyList<RapidToken> tokens = orderedContents
-                .Select(static c => RapidToken.FromId(c.RapidId))
-                .ToArray();
+            string? originalClipboardText = TryReadOriginalClipboardText();
+            var builtInContext = new TemplateBuiltInContext(originalClipboardText, DateTimeOffset.Now);
 
             IReadOnlyDictionary<string, string> values = templateValues ?? new Dictionary<string, string>();
             IReadOnlyList<InsertPart> parts;
             try
             {
-                parts = _sequencePlanner.BuildPartsFromContents(
-                    tokens,
+                parts = _sequencePlanner.BuildPartsFromOrderedContents(
                     orderedContents,
                     values,
-                    effectiveTarget.IsTerminal);
+                    effectiveTarget.IsTerminal,
+                    mode,
+                    builtInContext,
+                    ocrTextLookup ?? _defaultOcrTextLookup,
+                    out _);
             }
             catch (MissingTemplateVariablesException ex)
             {
@@ -348,7 +468,9 @@ public sealed class PasteExecutor : IPasteExecutor
                     skippedParts: plan.SkippedParts);
             }
 
-            return await ExecutePlanInternalAsync(plan, effectiveTarget, backspacesBeforePaste: 0, cancellationToken)
+            // Strictly trust plan.CursorBacksteps (planner intentionally zeroes it when the final step is a file).
+            int cursorBacksteps = Math.Clamp(plan.CursorBacksteps, 0, MaxCursorBacksteps);
+            return await ExecutePlanInternalAsync(plan, effectiveTarget, backspacesBeforePaste: 0, cursorBacksteps, cancellationToken)
                 .ConfigureAwait(false);
         }
         finally
@@ -357,10 +479,23 @@ public sealed class PasteExecutor : IPasteExecutor
         }
     }
 
+    private string? TryReadOriginalClipboardText()
+    {
+        try
+        {
+            return _clipboardEngine.GetText();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     private async Task<InsertResult> ExecutePlanInternalAsync(
         InsertExecutionPlan plan,
         TargetWindowSnapshot target,
         int backspacesBeforePaste,
+        int cursorBacksteps,
         CancellationToken cancellationToken)
     {
         using IDisposable monitorPause = _clipboardMonitor.PauseMonitoring();
@@ -591,6 +726,22 @@ public sealed class PasteExecutor : IPasteExecutor
                 ? _timing.FilePostPasteRestoreDelayMs
                 : _timing.TextPostPasteRestoreDelayMs;
             await Task.Delay(restoreDelay, cancellationToken).ConfigureAwait(false);
+
+            // Reposition caret for {{cursor}} placeholders AFTER target consumes Ctrl+V, while keyboard hook is suspended.
+            // Never send VK_LEFT after a trailing file attachment step.
+            if (!lastStepWasFile && cursorBacksteps > 0 && _foregroundTracker.HasTargetFocus(target))
+            {
+                int clampedSteps = Math.Clamp(cursorBacksteps, 0, MaxCursorBacksteps);
+                if (clampedSteps > 0)
+                {
+                    _ = SendLeftArrows(clampedSteps, _timing.BackspaceRetryMax, _timing.BackspaceRetryDelayMs);
+                    if (SendLeftArrowsHook is null)
+                    {
+                        int settleMs = Math.Clamp(15 + (clampedSteps * 2), 20, 80);
+                        await Task.Delay(settleMs, cancellationToken).ConfigureAwait(false);
+                    }
+                }
+            }
 
             // Restore clipboard BEFORE returning success so restore failures are never silently masked.
             if (clipboardModified && restoreClipboard)
@@ -828,7 +979,7 @@ public sealed class PasteExecutor : IPasteExecutor
         return offset >= allInputs.Length;
     }
 
-    private static NativeMethods.INPUT BuildKeyboardInput(ushort vk, bool keyUp) => new()
+    private static NativeMethods.INPUT BuildKeyboardInput(ushort vk, bool keyUp, bool extendedKey = false) => new()
     {
         type = NativeMethods.INPUT_KEYBOARD,
         U = new NativeMethods.InputUnion
@@ -837,7 +988,7 @@ public sealed class PasteExecutor : IPasteExecutor
             {
                 wVk = vk,
                 wScan = (ushort)NativeMethods.MapVirtualKeyW(vk, 0),
-                dwFlags = keyUp ? NativeMethods.KEYEVENTF_KEYUP : 0,
+                dwFlags = (keyUp ? NativeMethods.KEYEVENTF_KEYUP : 0) | (extendedKey ? NativeMethods.KEYEVENTF_EXTENDEDKEY : 0),
                 time = 0,
                 dwExtraInfo = 0,
             },

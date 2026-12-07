@@ -279,4 +279,86 @@
     <sys:String x:Key="Str.Drag.HintMoveToLibrary">➜ 移入「{0}」</sys:String>
     <sys:String x:Key="Str.Drag.HintInsertHere">⇅ 插入此处</sys:String>
     <sys:String x:Key="Str.Drag.HintDefault">拖到目标分组或卡片间</sys:String>
+
+    <!-- v4 Optical Frameless Focal Plane, Chord Assembly Rail, Paste Stack, K8 Status Bar, Quick Look & Caret Popup -->
+    <sys:String x:Key="Str.Search.PlaceholderV4">搜文本、拼音首字母、OCR 文字，或键入 *-a+b 组合直插...</sys:String>
+    <sys:String x:Key="Str.Layout.NarrowLockedTooltip">窄窗模式（≤760px）自动保持单列以确保卡片清晰可读</sys:String>
+    <sys:String x:Key="Str.Card.AddToChord">+ 入轨</sys:String>
+    <sys:String x:Key="Str.Card.AddToChordTooltip">点击将该资产加入磁吸和弦装配轨</sys:String>
+    <sys:String x:Key="Str.Card.InChordTooltip">点击将该资产加入磁吸和弦装配轨</sys:String>
+    <sys:String x:Key="Str.Card.QuickLookButton">检视</sys:String>
+    <sys:String x:Key="Str.Card.QuickLookTooltip">快速检视 (Space)</sys:String>
+    <sys:String x:Key="Str.Card.OcrBadge">OCR</sys:String>
+    <sys:String x:Key="Str.Card.ColorSwatchTooltip">颜色资产：{0}</sys:String>
+
+    <sys:String x:Key="Str.Chord.IdleHint">和弦轨 · Ctrl+点选多项、点「+ 入轨」或顶部键入 *-a+b 按序组合发射</sys:String>
+    <sys:String x:Key="Str.Chord.ModeTooltip">切换发射模式：*- 多模态原样 / -- 标准 / =- 纯文本与 OCR 降级</sys:String>
+    <sys:String x:Key="Str.Chord.ModeMultimodal">多模态</sys:String>
+    <sys:String x:Key="Str.Chord.ModeStandard">标准</sys:String>
+    <sys:String x:Key="Str.Chord.ModePlainText">纯文本降级</sys:String>
+    <sys:String x:Key="Str.Chord.LaunchCount">发射 {0} 项 (Ctrl+↵)</sys:String>
+    <sys:String x:Key="Str.Chord.BlockedSyntax">语法不完整（已拦截）</sys:String>
+    <sys:String x:Key="Str.Chord.BlockedUnknown">未知别名（已拦截）</sys:String>
+    <sys:String x:Key="Str.Chord.ToQueue">入队列</sys:String>
+    <sys:String x:Key="Str.Chord.ToQueueTooltip">将当前和弦序列装入 Paste Stack 顺序队列</sys:String>
+    <sys:String x:Key="Str.Chord.MoveLeftTooltip">前移一项</sys:String>
+    <sys:String x:Key="Str.Chord.MoveRightTooltip">后移一项</sys:String>
+    <sys:String x:Key="Str.Chord.RemoveTooltip">从和弦轨移除</sys:String>
+    <sys:String x:Key="Str.Chord.ErrorSyntaxPrefix">语法错误：{0}，已阻断发射</sys:String>
+    <sys:String x:Key="Str.Chord.ErrorUnknownPrefix">未找到别名 {0}：已阻断发射，请修正或移除未知项</sys:String>
+    <sys:String x:Key="Str.Chord.SyntaxEmptySegment">表达式包含非法空段（前导 + 或连续 ++）</sys:String>
+    <sys:String x:Key="Str.Chord.SyntaxTrailingPlus">表达式末尾存在未闭合的 + 连接符</sys:String>
+    <sys:String x:Key="Str.Chord.SyntaxMissingAlias">表达式缺少资产别名或 ID</sys:String>
+
+    <sys:String x:Key="Str.PasteStack.Empty">Paste Stack：空</sys:String>
+    <sys:String x:Key="Str.PasteStack.Armed">Paste Stack：待命 {0}/{1}</sys:String>
+    <sys:String x:Key="Str.PasteStack.Exhausted">Paste Stack：已耗尽并停止 ({0}/{0})</sys:String>
+    <sys:String x:Key="Str.PasteStack.PopNext">出队粘贴 ({0}/{1})</sys:String>
+    <sys:String x:Key="Str.PasteStack.ExhaustedButton">队列已耗尽并停止</sys:String>
+    <sys:String x:Key="Str.PasteStack.Reset">重新装填</sys:String>
+    <sys:String x:Key="Str.PasteStack.Clear">清空队列</sys:String>
+    <sys:String x:Key="Str.PasteStack.Enqueued">已装入 Paste Stack（共 {0} 项待出队）</sys:String>
+    <sys:String x:Key="Str.PasteStack.EnqueuedPlain">已装入 Paste Stack（共 {0} 项 · 保留 =- 纯文本/OCR 降级模式）</sys:String>
+    <sys:String x:Key="Str.PasteStack.ExhaustedToast">Paste Stack 队列已耗尽并停止，不会自动循环回第 1 项</sys:String>
+    <sys:String x:Key="Str.PasteStack.PoppedToast">已出队 #{0}（剩余 {1} 项）· 原剪贴板已无损还原</sys:String>
+
+    <sys:String x:Key="Str.K8.CaptureListening">监听中</sys:String>
+    <sys:String x:Key="Str.K8.CapturePaused">已暂停</sys:String>
+    <sys:String x:Key="Str.K8.CaptureFaulted">采集异常</sys:String>
+    <sys:String x:Key="Str.K8.CaptureUnknown">采集未知</sys:String>
+    <sys:String x:Key="Str.K8.PrivacyReady">隐私盾：就绪</sys:String>
+    <sys:String x:Key="Str.K8.PrivacyReadyCount">隐私盾：就绪（累计拦截 {0} 次）</sys:String>
+    <sys:String x:Key="Str.K8.PrivacyBlocked">已拦截 {0}（未落盘 · {1} 次）</sys:String>
+    <sys:String x:Key="Str.K8.PrivacyUnknown">隐私盾：未知</sys:String>
+    <sys:String x:Key="Str.K8.ClipboardGuardReady">原剪贴板已守护</sys:String>
+    <sys:String x:Key="Str.K8.ClipboardGuardRestored">已发射 · 原剪贴板已无损还原</sys:String>
+    <sys:String x:Key="Str.K8.ClipboardGuardDegraded">已纯文本/OCR 降级 · 原剪贴板已守护</sys:String>
+    <sys:String x:Key="Str.K8.ClipboardGuardBlocked">发射已拦截 · 原剪贴板未改动</sys:String>
+
+    <sys:String x:Key="Str.QuickLook.Title">资产检视</sys:String>
+    <sys:String x:Key="Str.QuickLook.CloseHint">关闭 (Space / Esc)</sys:String>
+    <sys:String x:Key="Str.QuickLook.NoAlias">未设别名</sys:String>
+    <sys:String x:Key="Str.QuickLook.OcrHeader">离线 OCR 提取文字</sys:String>
+    <sys:String x:Key="Str.QuickLook.CopyOcr">OCR 提取文字</sys:String>
+    <sys:String x:Key="Str.QuickLook.OcrCopied">已复制离线 OCR 提取文字</sys:String>
+    <sys:String x:Key="Str.QuickLook.OcrPending">正在使用 Windows 离线 OCR 识别图片文字...</sys:String>
+    <sys:String x:Key="Str.QuickLook.OcrEmpty">未识别到文字或离线 OCR 不可用</sys:String>
+    <sys:String x:Key="Str.QuickLook.TemplateVarsHeader">动态模板实时求值</sys:String>
+    <sys:String x:Key="Str.QuickLook.ClipboardSource">当前 {{clipboard}} 实时注入源</sys:String>
+    <sys:String x:Key="Str.QuickLook.ClipboardEmpty">（当前剪贴板无文本内容）</sys:String>
+    <sys:String x:Key="Str.QuickLook.LivePreview">实时求值预览（含 {{cursor}} 落点标记）</sys:String>
+    <sys:String x:Key="Str.QuickLook.CursorPin">光标落点</sys:String>
+    <sys:String x:Key="Str.QuickLook.AddChord">+ 加入和弦轨</sys:String>
+    <sys:String x:Key="Str.QuickLook.DegradeLaunch">=- 纯文本 / OCR 降级发射</sys:String>
+    <sys:String x:Key="Str.QuickLook.FireNow">立即发射</sys:String>
+    <sys:String x:Key="Str.QuickLook.ColorLabel">颜色资产</sys:String>
+
+    <sys:String x:Key="Str.Caret.Title">别名候选微窗</sys:String>
+    <sys:String x:Key="Str.Caret.Hint">↑↓ 选定 · Tab 补全 · + 续接 · Enter 直插 · Esc 关闭</sys:String>
+    <sys:String x:Key="Str.Caret.Count">{0} 项</sys:String>
+    <sys:String x:Key="Str.Caret.AutoSuggestTag">候选建议</sys:String>
+    <sys:String x:Key="Str.Caret.ConfirmedTag">已选定</sys:String>
+    <sys:String x:Key="Str.Caret.NonExactWarn">非精确别名 --{0}：按 ↑↓ 选定候选，直接 Enter 将拦截防误插</sys:String>
+    <sys:String x:Key="Str.Caret.UnknownWarn">未匹配别名 --{0}（Enter 将拦截，绝不模糊误插）</sys:String>
+    <sys:String x:Key="Str.Caret.SyntaxWarn">语法错误：含空段或未闭合 +（Enter 将拦截）</sys:String>
 </ResourceDictionary>

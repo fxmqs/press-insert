@@ -553,11 +553,11 @@ public sealed class MainViewModelAndUiWorkflowTests(WpfStaTestHost host)
                     window.Arrange(new Rect(0, 0, 800, 960));
                     window.UpdateLayout();
 
-                    // Live hot-swap across Original (Tactile Deck) -> Juice-1 -> Gestalt in Light and Dark modes
+                    // Live hot-swap across Original (v4 Optical Frameless Focal Plane) -> Juice-1 -> Gestalt in Light and Dark modes
                     theme.Apply(AppThemeMode.Light, AppSkin.Original);
-                    Assert.Equal(Color.FromRgb(0xF4, 0xF1, 0xEA), ((SolidColorBrush)Application.Current.FindResource("AppBackgroundBrush")).Color);
+                    Assert.Equal(Color.FromRgb(0xF7, 0xF5, 0xF1), ((SolidColorBrush)Application.Current.FindResource("AppBackgroundBrush")).Color);
                     theme.Apply(AppThemeMode.Dark, AppSkin.Original);
-                    Assert.Equal(Color.FromRgb(0x14, 0x15, 0x18), ((SolidColorBrush)Application.Current.FindResource("AppBackgroundBrush")).Color);
+                    Assert.Equal(Color.FromRgb(0x0F, 0x11, 0x15), ((SolidColorBrush)Application.Current.FindResource("AppBackgroundBrush")).Color);
 
                     theme.Apply(AppThemeMode.Light, AppSkin.Juice1);
                     Assert.Equal(Color.FromRgb(0xFA, 0xFA, 0xFA), ((SolidColorBrush)Application.Current.FindResource("AppBackgroundBrush")).Color);

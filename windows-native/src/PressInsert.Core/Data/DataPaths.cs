@@ -17,6 +17,7 @@ public sealed class DataPaths
 
     public string AppDataDirectory { get; }
     public string DatabasePath { get; }
+    public string OcrCachePath => Path.Combine(AppDataDirectory, PressInsertConstants.OcrCacheFileName);
     public string BackupsDirectory => Path.Combine(AppDataDirectory, PressInsertConstants.BackupsDirName);
     public string ClipboardMediaDirectory => Path.Combine(AppDataDirectory, PressInsertConstants.ClipboardMediaFilesDirName);
     public string ImportedMediaDirectory => Path.Combine(AppDataDirectory, PressInsertConstants.ImportedMediaFilesDirName);

@@ -27,7 +27,7 @@ public static class Program
             // Ignore on older OS versions where PerMonitorV2 is unavailable.
         }
 
-        var app = new App();
+        var app = new App(args);
         app.InitializeComponent();
         return app.Run();
     }

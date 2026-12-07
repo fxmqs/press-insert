@@ -1,0 +1,400 @@
+<Window x:Class="PressInsert.App.Views.QuickLookWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:infra="clr-namespace:PressInsert.App.Infrastructure"
+        xmlns:automation="clr-namespace:System.Windows.Automation;assembly=PresentationCore"
+        automation:AutomationProperties.AutomationId="QuickLookWindow"
+        Title="{DynamicResource Str.QuickLook.Title}"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ResizeMode="NoResize"
+        Topmost="True"
+        ShowInTaskbar="False"
+        SizeToContent="Height"
+        Width="640"
+        MaxHeight="760"
+        WindowStartupLocation="CenterOwner"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Ideal"
+        FontFamily="{StaticResource UiFontFamily}"
+        PreviewKeyDown="OnWindowPreviewKeyDown">
+
+    <Window.Resources>
+        <infra:BoolToVisibilityConverter x:Key="BoolToVis" />
+        <infra:BoolToVisibilityConverter x:Key="InvBoolToVis" Invert="True" />
+    </Window.Resources>
+
+    <Border x:Name="QuickLookRootBorder"
+            Focusable="True"
+            FocusVisualStyle="{x:Null}"
+            Margin="16"
+            Background="{DynamicResource CardBackgroundBrush}"
+            BorderBrush="{DynamicResource BorderStrongBrush}"
+            BorderThickness="1"
+            CornerRadius="16">
+        <Border.Effect>
+            <DropShadowEffect BlurRadius="26" ShadowDepth="8" Direction="270" Opacity="0.28" Color="#000000" />
+        </Border.Effect>
+
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- Header -->
+            <Border Grid.Row="0"
+                    Background="{DynamicResource SurfaceBrush}"
+                    BorderBrush="{DynamicResource BorderSubtleBrush}"
+                    BorderThickness="0,0,0,1"
+                    CornerRadius="16,16,0,0"
+                    Padding="16,11"
+                    MouseLeftButtonDown="OnHeaderMouseLeftButtonDown">
+                <DockPanel>
+                    <Button DockPanel.Dock="Right"
+                            Content="{DynamicResource Str.QuickLook.CloseHint}"
+                            Style="{StaticResource GhostIconButtonStyle}"
+                            FontSize="11.5"
+                            Padding="8,4"
+                            Click="OnCloseClick"
+                            automation:AutomationProperties.AutomationId="QuickLookCloseButton" />
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="{DynamicResource Str.QuickLook.Title}"
+                                   FontSize="13.5"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource ForegroundBrush}"
+                                   VerticalAlignment="Center" />
+                        <Border Background="{DynamicResource CardBackgroundBrush}"
+                                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                BorderThickness="1"
+                                CornerRadius="2"
+                                Padding="7,2"
+                                Margin="10,0,0,0"
+                                VerticalAlignment="Center">
+                            <TextBlock Text="{Binding AliasBadgeText}"
+                                       FontFamily="{StaticResource MonoFontFamily}"
+                                       FontSize="11.5"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource AccentTextBrush}" />
+                        </Border>
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+
+            <!-- Body -->
+            <ScrollViewer Grid.Row="1"
+                          VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled"
+                          MaxHeight="560"
+                          Padding="16,14">
+                <StackPanel>
+                    <!-- IMAGE + OFFLINE OCR MODE -->
+                    <StackPanel Visibility="{Binding IsImageMode, Converter={StaticResource BoolToVis}}">
+                        <Border Background="#111319"
+                                BorderBrush="{DynamicResource BorderStrongBrush}"
+                                BorderThickness="1"
+                                CornerRadius="12"
+                                MaxHeight="300"
+                                ClipToBounds="True"
+                                Margin="0,0,0,12">
+                            <Image Source="{Binding ImageSource}"
+                                   Stretch="Uniform"
+                                   RenderOptions.BitmapScalingMode="HighQuality"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center" />
+                        </Border>
+
+                        <!-- Offline OCR Extraction Box -->
+                        <Border Background="{DynamicResource AppBackgroundBrush}"
+                                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                BorderThickness="1"
+                                CornerRadius="12"
+                                Padding="12"
+                                Margin="0,0,0,12">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,8">
+                                    <Button DockPanel.Dock="Right"
+                                            Content="{DynamicResource Str.QuickLook.CopyOcr}"
+                                            Style="{StaticResource V4SecondaryButtonStyle}"
+                                            IsEnabled="{Binding HasOcrText}"
+                                            Click="OnCopyOcrClick"
+                                            automation:AutomationProperties.AutomationId="QuickLookCopyOcrButton" />
+                                    <TextBlock Text="{DynamicResource Str.QuickLook.OcrHeader}"
+                                               FontSize="12"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource ForegroundBrush}"
+                                               VerticalAlignment="Center" />
+                                </DockPanel>
+
+                                <TextBlock Visibility="{Binding IsOcrLoading, Converter={StaticResource BoolToVis}}"
+                                           Text="{DynamicResource Str.QuickLook.OcrPending}"
+                                           FontSize="12"
+                                           Foreground="{DynamicResource ForegroundVariantBrush}" />
+                                <TextBlock Visibility="{Binding ShowOcrEmptyState, Converter={StaticResource BoolToVis}}"
+                                           Text="{DynamicResource Str.QuickLook.OcrEmpty}"
+                                           FontSize="12"
+                                           Foreground="{DynamicResource ForegroundVariantBrush}" />
+                                <TextBox Visibility="{Binding HasOcrText, Converter={StaticResource BoolToVis}}"
+                                         Text="{Binding OcrText, Mode=OneWay}"
+                                         IsReadOnly="True"
+                                         TextWrapping="Wrap"
+                                         MaxHeight="120"
+                                         VerticalScrollBarVisibility="Auto"
+                                         Background="Transparent"
+                                         BorderThickness="0"
+                                         Foreground="{DynamicResource ForegroundBrush}"
+                                         FontFamily="{StaticResource MonoFontFamily}"
+                                         FontSize="12"
+                                         automation:AutomationProperties.AutomationId="QuickLookOcrTextBox" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Image File Meta -->
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="96" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="{DynamicResource Str.Preview.Path}" FontSize="12" Foreground="{DynamicResource ForegroundSecondaryBrush}" Margin="0,0,0,6" />
+                            <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding FilePath}" FontFamily="{StaticResource MonoFontFamily}" FontSize="11.5" TextWrapping="Wrap" Foreground="{DynamicResource ForegroundBrush}" Margin="0,0,0,6" />
+                            <TextBlock Grid.Row="1" Grid.Column="0" Text="{DynamicResource Str.Preview.Size}" FontSize="12" Foreground="{DynamicResource ForegroundSecondaryBrush}" Margin="0,0,0,6" />
+                            <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding FileSizeDisplay}" FontFamily="{StaticResource MonoFontFamily}" FontSize="11.5" Foreground="{DynamicResource ForegroundBrush}" Margin="0,0,0,6" />
+                            <TextBlock Grid.Row="2" Grid.Column="0" Text="{DynamicResource Str.Preview.Modified}" FontSize="12" Foreground="{DynamicResource ForegroundSecondaryBrush}" />
+                            <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding ModifiedDisplay}" FontFamily="{StaticResource MonoFontFamily}" FontSize="11.5" Foreground="{DynamicResource ForegroundBrush}" />
+                        </Grid>
+                    </StackPanel>
+
+                    <!-- INTERACTIVE LIVE TEMPLATE MODE -->
+                    <StackPanel Visibility="{Binding HasTemplateMode, Converter={StaticResource BoolToVis}}">
+                        <ItemsControl ItemsSource="{Binding TemplateFields}"
+                                      Visibility="{Binding HasTemplateFields, Converter={StaticResource BoolToVis}}"
+                                      Margin="0,0,0,10">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel Margin="0,0,0,10">
+                                        <TextBlock Text="{Binding Name}"
+                                                   FontFamily="{StaticResource MonoFontFamily}"
+                                                   FontSize="12"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource ForegroundSecondaryBrush}"
+                                                   Margin="0,0,0,4" />
+                                        <TextBox Visibility="{Binding IsFreeText, Converter={StaticResource BoolToVis}}"
+                                                 Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}"
+                                                 Style="{StaticResource SurfaceTextBoxStyle}"
+                                                 Padding="9,5"
+                                                 FontSize="12"
+                                                 automation:AutomationProperties.AutomationId="{Binding AutomationId}" />
+                                        <ComboBox Visibility="{Binding HasChoices, Converter={StaticResource BoolToVis}}"
+                                                  ItemsSource="{Binding Choices}"
+                                                  SelectedItem="{Binding Value, Mode=TwoWay}"
+                                                  Style="{StaticResource SurfaceComboBoxStyle}"
+                                                  FontSize="12"
+                                                  automation:AutomationProperties.AutomationId="{Binding AutomationId}" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <!-- Live {{clipboard}} Source -->
+                        <StackPanel Margin="0,0,0,10">
+                            <TextBlock Text="{DynamicResource Str.QuickLook.ClipboardSource}"
+                                       FontSize="12"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource ForegroundSecondaryBrush}"
+                                       Margin="0,0,0,4" />
+                            <Border Background="{DynamicResource AppBackgroundBrush}"
+                                    BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="12"
+                                    Padding="11,8">
+                                <Grid>
+                                    <TextBlock Visibility="{Binding HasLiveClipboardText, Converter={StaticResource BoolToVis}}"
+                                               Text="{Binding LiveClipboardText}"
+                                               FontFamily="{StaticResource MonoFontFamily}"
+                                               FontSize="11.5"
+                                               Foreground="{DynamicResource ForegroundBrush}"
+                                               TextWrapping="Wrap"
+                                               MaxHeight="72"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Visibility="{Binding HasLiveClipboardText, Converter={StaticResource InvBoolToVis}}"
+                                               Text="{DynamicResource Str.QuickLook.ClipboardEmpty}"
+                                               FontSize="11.5"
+                                               Foreground="{DynamicResource ForegroundVariantBrush}" />
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+
+                        <!-- Live Evaluated Output Preview -->
+                        <TextBlock Text="{DynamicResource Str.QuickLook.LivePreview}"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource ForegroundSecondaryBrush}"
+                                   Margin="0,0,0,4" />
+                        <Border Background="{DynamicResource AppBackgroundBrush}"
+                                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                BorderThickness="1"
+                                CornerRadius="12"
+                                Padding="14,12">
+                            <TextBlock x:Name="LiveTemplatePreviewTextBlock"
+                                       FontSize="12.5"
+                                       LineHeight="21"
+                                       Foreground="{DynamicResource ForegroundBrush}"
+                                       TextWrapping="Wrap"
+                                       automation:AutomationProperties.AutomationId="QuickLookLiveTemplatePreview" />
+                        </Border>
+                    </StackPanel>
+
+                    <!-- PHYSICAL 0px COLOR SWATCH MODE -->
+                    <StackPanel Visibility="{Binding IsColorMode, Converter={StaticResource BoolToVis}}"
+                                Orientation="Horizontal"
+                                VerticalAlignment="Center"
+                                Margin="0,6">
+                        <Border Width="76"
+                                Height="56"
+                                CornerRadius="0"
+                                BorderBrush="{DynamicResource BorderStrongBrush}"
+                                BorderThickness="1"
+                                Background="{Binding ColorSwatch.SwatchBrush}"
+                                Margin="0,0,16,0"
+                                automation:AutomationProperties.AutomationId="QuickLookColorSwatch" />
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="{Binding ColorSwatch.CanonicalHex}"
+                                       FontFamily="{StaticResource MonoFontFamily}"
+                                       FontSize="15"
+                                       FontWeight="Bold"
+                                       Foreground="{DynamicResource ForegroundBrush}" />
+                            <TextBlock Text="{Binding ColorSwatch.DetailSpec}"
+                                       FontFamily="{StaticResource MonoFontFamily}"
+                                       FontSize="12"
+                                       Foreground="{DynamicResource ForegroundSecondaryBrush}"
+                                       Margin="0,4,0,0" />
+                            <TextBlock Text="{DynamicResource Str.QuickLook.ColorLabel}"
+                                       FontSize="12"
+                                       Foreground="{DynamicResource ForegroundVariantBrush}"
+                                       Margin="0,4,0,0" />
+                        </StackPanel>
+                    </StackPanel>
+
+                    <!-- FILE / PDF / MEDIA METADATA MODE -->
+                    <StackPanel Visibility="{Binding IsFileMode, Converter={StaticResource BoolToVis}}">
+                        <Border Visibility="{Binding IsMissingFile, Converter={StaticResource BoolToVis}}"
+                                Background="{DynamicResource DestructiveSoftBrush}"
+                                BorderBrush="{DynamicResource DestructiveBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="2"
+                                Padding="10,7"
+                                Margin="0,0,0,12">
+                            <TextBlock Text="{DynamicResource Str.Preview.FileMissing}"
+                                       Foreground="{DynamicResource DestructiveBrush}"
+                                       FontSize="12"
+                                       FontWeight="SemiBold" />
+                        </Border>
+
+                        <Border Background="{DynamicResource AppBackgroundBrush}"
+                                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                BorderThickness="1"
+                                CornerRadius="12"
+                                Padding="14">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="96" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Row="0" Grid.Column="0" Text="{DynamicResource Str.Editor.FilePathLabel}" FontSize="12" Foreground="{DynamicResource ForegroundSecondaryBrush}" Margin="0,0,0,8" />
+                                <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding FileName}" FontFamily="{StaticResource MonoFontFamily}" FontWeight="SemiBold" FontSize="12.5" Foreground="{DynamicResource ForegroundBrush}" TextWrapping="Wrap" Margin="0,0,0,8" />
+
+                                <TextBlock Grid.Row="1" Grid.Column="0" Text="{DynamicResource Str.Preview.Path}" FontSize="12" Foreground="{DynamicResource ForegroundSecondaryBrush}" Margin="0,0,0,8" />
+                                <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding FilePath}" FontFamily="{StaticResource MonoFontFamily}" FontSize="11.5" Foreground="{DynamicResource ForegroundBrush}" TextWrapping="Wrap" Margin="0,0,0,8" />
+
+                                <TextBlock Grid.Row="2" Grid.Column="0" Text="{DynamicResource Str.Preview.Size}" FontSize="12" Foreground="{DynamicResource ForegroundSecondaryBrush}" Margin="0,0,0,8" />
+                                <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding FileSizeDisplay}" FontFamily="{StaticResource MonoFontFamily}" FontSize="12" Foreground="{DynamicResource ForegroundBrush}" Margin="0,0,0,8" />
+
+                                <TextBlock Grid.Row="3" Grid.Column="0" Text="{DynamicResource Str.Preview.Modified}" FontSize="12" Foreground="{DynamicResource ForegroundSecondaryBrush}" />
+                                <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding ModifiedDisplay}" FontFamily="{StaticResource MonoFontFamily}" FontSize="12" Foreground="{DynamicResource ForegroundBrush}" />
+                            </Grid>
+                        </Border>
+
+                        <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                            <Button Content="{DynamicResource Str.Preview.OpenExplorer}"
+                                    Style="{StaticResource V4SecondaryButtonStyle}"
+                                    Visibility="{Binding HasFilePath, Converter={StaticResource BoolToVis}}"
+                                    Margin="0,0,8,0"
+                                    Click="OnOpenExplorerClick" />
+                            <Button Content="{DynamicResource Str.Preview.OpenDefault}"
+                                    Style="{StaticResource V4SecondaryButtonStyle}"
+                                    Visibility="{Binding FileExists, Converter={StaticResource BoolToVis}}"
+                                    Click="OnOpenDefaultClick" />
+                        </StackPanel>
+                    </StackPanel>
+
+                    <!-- PLAIN TEXT / URL MODE -->
+                    <Border Visibility="{Binding IsPlainTextMode, Converter={StaticResource BoolToVis}}"
+                            Background="{DynamicResource AppBackgroundBrush}"
+                            BorderBrush="{DynamicResource BorderSubtleBrush}"
+                            BorderThickness="1"
+                            CornerRadius="12"
+                            Padding="14,12">
+                        <TextBox Text="{Binding TextPayload, Mode=OneWay}"
+                                 IsReadOnly="True"
+                                 TextWrapping="Wrap"
+                                 MaxHeight="360"
+                                 VerticalScrollBarVisibility="Auto"
+                                 Background="Transparent"
+                                 BorderThickness="0"
+                                 Foreground="{DynamicResource ForegroundBrush}"
+                                 FontSize="12.5"
+                                 automation:AutomationProperties.AutomationId="QuickLookPlainTextBox" />
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- Footer -->
+            <Border Grid.Row="2"
+                    Background="{DynamicResource SurfaceBrush}"
+                    BorderBrush="{DynamicResource BorderSubtleBrush}"
+                    BorderThickness="0,1,0,0"
+                    CornerRadius="0,0,16,16"
+                    Padding="16,11">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Content="{DynamicResource Str.QuickLook.DegradeLaunch}"
+                                Style="{StaticResource V4SecondaryButtonStyle}"
+                                Visibility="{Binding CanDegradeLaunch, Converter={StaticResource BoolToVis}}"
+                                Margin="0,0,6,0"
+                                Click="OnDegradeLaunchClick"
+                                automation:AutomationProperties.AutomationId="QuickLookDegradeLaunchButton" />
+                        <Button Content="{DynamicResource Str.QuickLook.AddChord}"
+                                Style="{StaticResource V4SecondaryButtonStyle}"
+                                Margin="0,0,6,0"
+                                Click="OnAddToChordClick"
+                                automation:AutomationProperties.AutomationId="QuickLookAddChordButton" />
+                        <Button Content="{DynamicResource Str.QuickLook.FireNow}"
+                                Style="{StaticResource V4PrimaryCtaButtonStyle}"
+                                Click="OnFireNowClick"
+                                automation:AutomationProperties.AutomationId="QuickLookFireNowButton" />
+                    </StackPanel>
+                    <TextBlock Text="{Binding FooterMetaText}"
+                               FontFamily="{StaticResource MonoFontFamily}"
+                               FontSize="11.5"
+                               Foreground="{DynamicResource ForegroundSecondaryBrush}"
+                               VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" />
+                </DockPanel>
+            </Border>
+        </Grid>
+    </Border>
+</Window>

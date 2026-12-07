@@ -32,12 +32,14 @@ public partial class MainWindow : Window
     internal Func<IReadOnlyList<ContentCardViewModel>, bool>? ConfirmDeleteCardsOverrideForTest { get; set; }
     internal Action<ContentRecord>? OpenEditContentOverrideForTest { get; set; }
     internal Action<LibraryTabViewModel>? OpenRenameLibraryOverrideForTest { get; set; }
+    internal Action<ContentCardViewModel>? OpenQuickLookOverrideForTest { get; set; }
 
     public MainWindow(MainViewModel viewModel)
     {
         InitializeComponent();
         _viewModel = viewModel;
         DataContext = _viewModel;
+        _viewModel.OpenQuickLookRequested = OpenQuickLookForCard;
 
         _geometrySaveDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
         _geometrySaveDebounce.Tick += OnSaveGeometryTick;
@@ -313,6 +315,12 @@ public partial class MainWindow : Window
         // Global in-app Ctrl shortcuts (safe even when search box is focused)
         if (ctrl && !alt)
         {
+            if (!shift && e.Key == Key.Enter && _viewModel.IsChordRailExpanded)
+            {
+                e.Handled = true;
+                await _viewModel.LaunchChordAsync();
+                return;
+            }
             if (!shift && e.Key == Key.F)
             {
                 e.Handled = true;
@@ -361,6 +369,16 @@ public partial class MainWindow : Window
                 e.Handled = true;
                 FocusActiveList();
                 ScrollFocusedCardIntoView();
+                return;
+            }
+        }
+
+        // Space Quick Look: ONLY when focus is outside TextBox/PasswordBox/ComboBox/Button/Slider/MenuItem!
+        if (!ctrl && !alt && !shift && e.Key == Key.Space)
+        {
+            if (TryHandleSpaceQuickLook())
+            {
+                e.Handled = true;
                 return;
             }
         }
@@ -511,6 +529,73 @@ public partial class MainWindow : Window
     {
         var focused = Keyboard.FocusedElement;
         return focused is TextBoxBase or PasswordBox or ComboBox or ComboBoxItem;
+    }
+
+    internal static bool IsElementInsideInteractiveControl(DependencyObject? element)
+    {
+        var current = element;
+        while (current is not null)
+        {
+            if (current is TextBoxBase or PasswordBox or ComboBox or ComboBoxItem or ButtonBase or Slider or MenuItem)
+            {
+                return true;
+            }
+            if (current is Window)
+            {
+                return false;
+            }
+            current = GetSafeParent(current);
+        }
+        return false;
+    }
+
+    internal bool TryHandleSpaceQuickLook(DependencyObject? focusedElement = null)
+    {
+        if (_viewModel.QuickInsert.IsOpen) return false;
+        var focused = focusedElement ?? Keyboard.FocusedElement as DependencyObject;
+        if (IsElementInsideInteractiveControl(focused)) return false;
+
+        var targetCard = _viewModel.FocusedCard
+            ?? _viewModel.GetSelectedCards().LastOrDefault()
+            ?? _viewModel.ActiveVisibleList.FirstOrDefault();
+        if (targetCard is null) return false;
+
+        OpenQuickLookForCard(targetCard);
+        return true;
+    }
+
+    private async void OnSearchInputPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+        var mods = Keyboard.Modifiers;
+        if ((mods & ModifierKeys.Alt) != 0) return;
+
+        if (_viewModel.IsChordExpressionQuery)
+        {
+            e.Handled = true;
+            await _viewModel.LaunchChordAsync();
+            return;
+        }
+
+        if (_viewModel.SelectFirstVisibleCard())
+        {
+            e.Handled = true;
+            FocusActiveList();
+            ScrollFocusedCardIntoView();
+        }
+    }
+
+    private void OnChordNodeMouseEnter(object sender, MouseEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: ChordNodeViewModel { ContentId: long id } })
+        {
+            _viewModel.SetResonantCard(id);
+        }
+    }
+
+    private void OnChordNodeMouseLeave(object sender, MouseEventArgs e)
+    {
+        _viewModel.SetResonantCard(null);
     }
 
     private void ScrollFocusedCardIntoView()
@@ -1499,6 +1584,22 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnCardMenuAddToChordClick(object sender, RoutedEventArgs e)
+    {
+        if (TryGetCardFromMenuItem(sender) is { } card)
+        {
+            _viewModel.AddCardToChord(card);
+        }
+    }
+
+    private void OnCardMenuQuickLookClick(object sender, RoutedEventArgs e)
+    {
+        if (TryGetCardFromMenuItem(sender) is { } card)
+        {
+            OpenQuickLookForCard(card);
+        }
+    }
+
     private void OnCardMenuStarClick(object sender, RoutedEventArgs e)
     {
         if (TryGetCardFromMenuItem(sender) is { } card)
@@ -1613,6 +1714,66 @@ public partial class MainWindow : Window
         var dialog = new MediaPreviewDialog(vm, _viewModel.Localization) { Owner = this };
         _viewModel.ThemeManager.ApplyToWindow(dialog, enableMica: false);
         dialog.ShowDialog();
+    }
+
+    internal void OpenQuickLookForCard(ContentCardViewModel card)
+    {
+        if (card is null) return;
+        if (OpenQuickLookOverrideForTest is not null)
+        {
+            OpenQuickLookOverrideForTest(card);
+            return;
+        }
+
+        string? liveClipboard = null;
+        try
+        {
+            liveClipboard = _viewModel.Services.ClipboardEngine.GetText();
+        }
+        catch
+        {
+            liveClipboard = null;
+        }
+
+        var cachedOcr = _viewModel.GetCachedOcrText(card.Record);
+        var vm = new QuickLookViewModel(
+            card.Record,
+            card.LibraryName,
+            _viewModel.Services.TemplateEngine,
+            _viewModel.ThumbnailLoader,
+            _viewModel.TemplateMemory,
+            _viewModel.Localization,
+            liveClipboard,
+            cachedOcr,
+            card.ColorSwatch,
+            ocrLoader: _viewModel.EnsureOcrTextForImageAsync);
+
+        var dialog = new QuickLookWindow(
+            vm,
+            _viewModel.Localization,
+            copyOcrAction: text => _viewModel.CopyTextToClipboardWithFeedback(
+                text,
+                _viewModel.Localization.Get("Str.QuickLook.OcrCopied")))
+        {
+            Owner = this,
+        };
+        _viewModel.ThemeManager.ApplyToWindow(dialog, enableMica: false, roundedCorners: true);
+        dialog.ShowDialog();
+
+        switch (dialog.RequestedAction)
+        {
+            case QuickLookAction.AddToChord:
+                _viewModel.AddCardToChord(card);
+                break;
+            case QuickLookAction.LaunchPlainDegrade:
+                _ = _viewModel.InsertSingleCardAsync(card, TriggerMode.PlainText, dialog.ConfirmedTemplateValues);
+                break;
+            case QuickLookAction.LaunchStandard:
+                _ = _viewModel.InsertSingleCardAsync(card, TriggerMode.Standard, dialog.ConfirmedTemplateValues);
+                break;
+        }
+
+        FocusActiveList();
     }
 
     private void OnSettingsClick(object sender, RoutedEventArgs e) => OpenSettingsDialog(initialTabIndex: 0);

@@ -1,50 +1,98 @@
+using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using PressInsert.Core.Contracts;
 
 namespace PressInsert.Core.Templates;
 
 /// <summary>
-/// Extracts, sanitizes, and renders <c>{{variable_name}}</c> templates with exact upstream parity,
-/// including session-scoped variable value memory for pre-filling repeated prompts.
+/// Single-pass template engine supporting user variables (<c>{{name}}</c>, <c>{{tone=default}}</c>,
+/// <c>{{lang=A|B}}</c>), zero-popup built-ins (<c>{{date}}</c>, <c>{{time}}</c>, <c>{{datetime}}</c>,
+/// <c>{{uuid}}</c>, <c>{{clipboard}}</c>), and exact post-paste cursor placement (<c>{{cursor}}</c>).
+/// Uses a single-pass regex <see cref="MatchEvaluator"/> after splitting on <c>{{cursor}}</c> so
+/// replacement values containing <c>$&amp;</c>, <c>$$</c>, or nested <c>{{...}}</c> are never
+/// misinterpreted or re-expanded.
 /// </summary>
-public sealed class TemplateEngine : ITemplateEngine
+public sealed partial class TemplateEngine : ITemplateEngine
 {
+    private static readonly HashSet<string> BuiltInNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "date",
+        "time",
+        "datetime",
+        "uuid",
+        "clipboard",
+        "cursor",
+    };
+
     private readonly Lock _memorySync = new();
     private readonly Dictionary<string, string> _sessionValues = new(StringComparer.Ordinal);
 
-    public IReadOnlyList<string> ExtractVariables(string text)
+    public IReadOnlyList<string> ExtractVariables(string text) =>
+        ExtractVariableSpecs(text).Select(spec => spec.Name).ToList();
+
+    public IReadOnlyList<TemplateVariableSpec> ExtractVariableSpecs(string text)
     {
         if (string.IsNullOrEmpty(text))
         {
             return [];
         }
 
-        var variables = new List<string>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var cursor = 0;
+        var specs = new List<TemplateVariableSpec>();
+        var indexByName = new Dictionary<string, int>(StringComparer.Ordinal);
 
-        while (TryFindNextToken(text, cursor, out _, out var nextCursor, out var variableName))
+        foreach (Match match in TokenRegex().Matches(text))
         {
-            if (IsValidVariableName(variableName) && seen.Add(variableName))
+            var rawInner = match.Groups[1].Value;
+            if (!TryParseToken(rawInner, out var token) || token.Kind != ParsedTokenKind.UserVariable)
             {
-                variables.Add(variableName);
+                continue;
             }
 
-            cursor = nextCursor;
+            if (indexByName.TryGetValue(token.Name, out var existingIdx))
+            {
+                var existing = specs[existingIdx];
+                if (existing.DefaultValue is null && token.DefaultValue is not null)
+                {
+                    specs[existingIdx] = existing with
+                    {
+                        DefaultValue = token.DefaultValue,
+                        Choices = existing.Choices.Count > 0 ? existing.Choices : token.Choices,
+                    };
+                }
+                else if (existing.Choices.Count == 0 && token.Choices.Count > 0)
+                {
+                    specs[existingIdx] = existing with
+                    {
+                        DefaultValue = existing.DefaultValue ?? token.DefaultValue,
+                        Choices = token.Choices,
+                    };
+                }
+            }
+            else
+            {
+                indexByName[token.Name] = specs.Count;
+                specs.Add(new TemplateVariableSpec(token.Name, token.DefaultValue, token.Choices));
+            }
         }
 
-        return variables;
+        return specs;
     }
 
     public IReadOnlyList<string> CollectVariables(
+        IReadOnlyList<RapidToken> tokens,
+        IReadOnlyList<ContentRecord> contents) =>
+        CollectVariableSpecs(tokens, contents).Select(spec => spec.Name).ToList();
+
+    public IReadOnlyList<TemplateVariableSpec> CollectVariableSpecs(
         IReadOnlyList<RapidToken> tokens,
         IReadOnlyList<ContentRecord> contents)
     {
         ArgumentNullException.ThrowIfNull(tokens);
         ArgumentNullException.ThrowIfNull(contents);
 
-        var variables = new List<string>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var specs = new List<TemplateVariableSpec>();
+        var indexByName = new Dictionary<string, int>(StringComparer.Ordinal);
 
         foreach (var token in tokens)
         {
@@ -60,16 +108,79 @@ public sealed class TemplateEngine : ITemplateEngine
                 continue;
             }
 
-            foreach (var variable in ExtractVariables(text))
+            foreach (var spec in ExtractVariableSpecs(text))
             {
-                if (seen.Add(variable))
+                if (indexByName.TryGetValue(spec.Name, out var existingIdx))
                 {
-                    variables.Add(variable);
+                    var existing = specs[existingIdx];
+                    if (existing.DefaultValue is null && spec.DefaultValue is not null)
+                    {
+                        specs[existingIdx] = existing with
+                        {
+                            DefaultValue = spec.DefaultValue,
+                            Choices = existing.Choices.Count > 0 ? existing.Choices : spec.Choices,
+                        };
+                    }
+                    else if (existing.Choices.Count == 0 && spec.Choices.Count > 0)
+                    {
+                        specs[existingIdx] = existing with
+                        {
+                            DefaultValue = existing.DefaultValue ?? spec.DefaultValue,
+                            Choices = spec.Choices,
+                        };
+                    }
+                }
+                else
+                {
+                    indexByName[spec.Name] = specs.Count;
+                    specs.Add(spec);
                 }
             }
         }
 
-        return variables;
+        return specs;
+    }
+
+    public IReadOnlyList<TemplateVariableSpec> CollectVariableSpecsFromContents(
+        IReadOnlyList<ContentRecord> orderedContents)
+    {
+        ArgumentNullException.ThrowIfNull(orderedContents);
+
+        var specs = new List<TemplateVariableSpec>();
+        var indexByName = new Dictionary<string, int>(StringComparer.Ordinal);
+
+        foreach (var content in orderedContents)
+        {
+            var text = GetRenderableText(content);
+            if (string.IsNullOrEmpty(text))
+            {
+                continue;
+            }
+
+            foreach (var spec in ExtractVariableSpecs(text))
+            {
+                if (!indexByName.TryGetValue(spec.Name, out var existingIdx))
+                {
+                    indexByName[spec.Name] = specs.Count;
+                    specs.Add(spec);
+                }
+                else
+                {
+                    var existing = specs[existingIdx];
+                    if ((existing.DefaultValue is null && spec.DefaultValue is not null) ||
+                        (existing.Choices.Count == 0 && spec.Choices.Count > 0))
+                    {
+                        specs[existingIdx] = existing with
+                        {
+                            DefaultValue = existing.DefaultValue ?? spec.DefaultValue,
+                            Choices = existing.Choices.Count > 0 ? existing.Choices : spec.Choices,
+                        };
+                    }
+                }
+            }
+        }
+
+        return specs;
     }
 
     public string SanitizeValue(string value, bool targetIsTerminal)
@@ -101,15 +212,8 @@ public sealed class TemplateEngine : ITemplateEngine
         return sanitized;
     }
 
-    public string RenderText(string text, IReadOnlyDictionary<string, string> values)
-    {
-        if (TryRenderText(text, values, out var rendered, out var missing))
-        {
-            return rendered;
-        }
-
-        throw new MissingTemplateVariablesException(missing);
-    }
+    public string RenderText(string text, IReadOnlyDictionary<string, string> values) =>
+        RenderWithOutput(text, values, context: null).RenderedText;
 
     public bool TryRenderText(
         string text,
@@ -117,56 +221,96 @@ public sealed class TemplateEngine : ITemplateEngine
         out string rendered,
         out IReadOnlyList<string> missingVariables)
     {
-        ArgumentNullException.ThrowIfNull(values);
-
-        if (string.IsNullOrEmpty(text))
+        if (TryRenderWithOutput(text, values, context: null, out var output, out missingVariables))
         {
-            rendered = text ?? string.Empty;
-            missingVariables = [];
-            return true;
-        }
-
-        var builder = new StringBuilder(text.Length);
-        var missing = new List<string>();
-        var missingSeen = new HashSet<string>(StringComparer.Ordinal);
-        var cursor = 0;
-
-        while (TryFindNextToken(text, cursor, out var start, out var nextCursor, out var variableName))
-        {
-            builder.Append(text, cursor, start - cursor);
-
-            if (!IsValidVariableName(variableName))
-            {
-                builder.Append(text, start, nextCursor - start);
-                cursor = nextCursor;
-                continue;
-            }
-
-            if (values.TryGetValue(variableName, out var value))
-            {
-                // Preserve leading/trailing whitespace intentionally entered by the user.
-                builder.Append(value);
-            }
-            else if (missingSeen.Add(variableName))
-            {
-                missing.Add(variableName);
-            }
-
-            cursor = nextCursor;
-        }
-
-        builder.Append(text, cursor, text.Length - cursor);
-
-        if (missing.Count == 0)
-        {
-            rendered = builder.ToString();
-            missingVariables = [];
+            rendered = output.RenderedText;
             return true;
         }
 
         rendered = string.Empty;
-        missingVariables = missing;
         return false;
+    }
+
+    public TemplateRenderOutput RenderWithOutput(
+        string text,
+        IReadOnlyDictionary<string, string> values,
+        TemplateBuiltInContext? context = null)
+    {
+        if (TryRenderWithOutput(text, values, context, out var output, out var missing))
+        {
+            return output;
+        }
+
+        throw new MissingTemplateVariablesException(missing);
+    }
+
+    public bool TryRenderWithOutput(
+        string text,
+        IReadOnlyDictionary<string, string> values,
+        TemplateBuiltInContext? context,
+        out TemplateRenderOutput output,
+        out IReadOnlyList<string> missingVariables)
+    {
+        ArgumentNullException.ThrowIfNull(values);
+
+        if (string.IsNullOrEmpty(text))
+        {
+            output = new TemplateRenderOutput(text ?? string.Empty, 0);
+            missingVariables = [];
+            return true;
+        }
+
+        var now = context?.Now ?? DateTimeOffset.Now;
+        var clipboardText = context?.OriginalClipboardText ?? string.Empty;
+        var missing = new List<string>();
+        var missingSeen = new HashSet<string>(StringComparer.Ordinal);
+
+        // Pre-resolve defaults across the full template so a plain {{tone}} followed later by {{tone=默认}}
+        // still honors the default cleanly if not explicitly provided.
+        var defaultByName = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var spec in ExtractVariableSpecs(text))
+        {
+            if (spec.DefaultValue is not null)
+            {
+                defaultByName[spec.Name] = spec.DefaultValue;
+            }
+        }
+
+        // Split the raw template at the first {{cursor}} BEFORE variable substitution so
+        // values containing literal "{{cursor}}", "$&", or "$$" can never move the caret or re-expand.
+        var cursorMatch = FindFirstCursorMarker(text);
+        if (cursorMatch is null)
+        {
+            var rendered = SubstituteSegmentSinglePass(text, values, defaultByName, clipboardText, now, missing, missingSeen);
+            if (missing.Count > 0)
+            {
+                output = new TemplateRenderOutput(string.Empty, 0);
+                missingVariables = missing;
+                return false;
+            }
+
+            output = new TemplateRenderOutput(rendered, 0) { HasCursorMarker = false };
+            missingVariables = [];
+            return true;
+        }
+
+        var leftRaw = text[..cursorMatch.Index];
+        var rightRaw = text[(cursorMatch.Index + cursorMatch.Length)..];
+
+        var leftRendered = SubstituteSegmentSinglePass(leftRaw, values, defaultByName, clipboardText, now, missing, missingSeen);
+        var rightRendered = SubstituteSegmentSinglePass(rightRaw, values, defaultByName, clipboardText, now, missing, missingSeen);
+
+        if (missing.Count > 0)
+        {
+            output = new TemplateRenderOutput(string.Empty, 0);
+            missingVariables = missing;
+            return false;
+        }
+
+        var backsteps = CountCursorSteps(rightRendered);
+        output = new TemplateRenderOutput(leftRendered + rightRendered, backsteps) { HasCursorMarker = true };
+        missingVariables = [];
+        return true;
     }
 
     public void RememberValues(IReadOnlyDictionary<string, string> values)
@@ -176,7 +320,7 @@ public sealed class TemplateEngine : ITemplateEngine
         {
             foreach (var (key, value) in values)
             {
-                if (IsValidVariableName(key))
+                if (IsValidVariableName(key) && !IsBuiltInName(key))
                 {
                     _sessionValues[key] = value;
                 }
@@ -201,12 +345,56 @@ public sealed class TemplateEngine : ITemplateEngine
         }
     }
 
+    public IReadOnlyDictionary<string, string> GetPrefilledValues(IReadOnlyList<TemplateVariableSpec> specs)
+    {
+        ArgumentNullException.ThrowIfNull(specs);
+        lock (_memorySync)
+        {
+            var result = new Dictionary<string, string>(specs.Count, StringComparer.Ordinal);
+            foreach (var spec in specs)
+            {
+                if (_sessionValues.TryGetValue(spec.Name, out var remembered) && remembered.Length > 0)
+                {
+                    result[spec.Name] = remembered;
+                }
+                else
+                {
+                    result[spec.Name] = spec.DefaultValue ?? string.Empty;
+                }
+            }
+
+            return result;
+        }
+    }
+
     public void ClearRememberedValues()
     {
         lock (_memorySync)
         {
             _sessionValues.Clear();
         }
+    }
+
+    public static bool IsBuiltInName(string name) =>
+        !string.IsNullOrEmpty(name) && BuiltInNames.Contains(name);
+
+    public static int CountCursorSteps(string? trailingText)
+    {
+        if (string.IsNullOrEmpty(trailingText))
+        {
+            return 0;
+        }
+
+        // Normalize CRLF to LF so a Windows newline counts as a single VK_LEFT keypress.
+        var normalized = trailingText.Replace("\r\n", "\n", StringComparison.Ordinal);
+        var enumerator = StringInfo.GetTextElementEnumerator(normalized);
+        var count = 0;
+        while (enumerator.MoveNext())
+        {
+            count++;
+        }
+
+        return count;
     }
 
     internal static string? GetRenderableText(ContentRecord content) =>
@@ -266,35 +454,212 @@ public sealed class TemplateEngine : ITemplateEngine
         return true;
     }
 
-    private static bool TryFindNextToken(
-        string text,
-        int cursor,
-        out int start,
-        out int nextCursor,
-        out string variableName)
+    private static string SubstituteSegmentSinglePass(
+        string segment,
+        IReadOnlyDictionary<string, string> values,
+        IReadOnlyDictionary<string, string> defaultByName,
+        string clipboardText,
+        DateTimeOffset now,
+        List<string> missing,
+        HashSet<string> missingSeen)
     {
-        var openIdx = text.IndexOf("{{", cursor, StringComparison.Ordinal);
-        if (openIdx < 0)
+        if (string.IsNullOrEmpty(segment))
         {
-            start = 0;
-            nextCursor = 0;
-            variableName = string.Empty;
+            return string.Empty;
+        }
+
+        // Regex.Replace with MatchEvaluator executes strictly single-pass and treats the
+        // returned string as literal text (never interpreting $&, $$, $1, or re-scanning {{...}}).
+        return TokenRegex().Replace(segment, match =>
+        {
+            var rawInner = match.Groups[1].Value;
+            if (!TryParseToken(rawInner, out var token))
+            {
+                return match.Value;
+            }
+
+            switch (token.Kind)
+            {
+                case ParsedTokenKind.Cursor:
+                    // Any extra {{cursor}} markers after the first evaluate to empty string.
+                    return string.Empty;
+
+                case ParsedTokenKind.BuiltIn:
+                    return ResolveBuiltIn(token, values, clipboardText, now);
+
+                case ParsedTokenKind.UserVariable:
+                    if (values.TryGetValue(token.Name, out var explicitValue))
+                    {
+                        // Preserve leading/trailing whitespace intentionally entered by the user.
+                        return explicitValue;
+                    }
+
+                    if (token.DefaultValue is not null)
+                    {
+                        return token.DefaultValue;
+                    }
+
+                    if (defaultByName.TryGetValue(token.Name, out var fallbackDefault))
+                    {
+                        return fallbackDefault;
+                    }
+
+                    if (missingSeen.Add(token.Name))
+                    {
+                        missing.Add(token.Name);
+                    }
+
+                    return string.Empty;
+
+                default:
+                    return match.Value;
+            }
+        });
+    }
+
+    private static Match? FindFirstCursorMarker(string text)
+    {
+        foreach (Match match in TokenRegex().Matches(text))
+        {
+            var rawInner = match.Groups[1].Value;
+            if (TryParseToken(rawInner, out var token) && token.Kind == ParsedTokenKind.Cursor)
+            {
+                return match;
+            }
+        }
+
+        return null;
+    }
+
+    private static string ResolveBuiltIn(
+        ParsedToken token,
+        IReadOnlyDictionary<string, string> values,
+        string clipboardText,
+        DateTimeOffset now)
+    {
+        var lower = token.Name.ToLowerInvariant();
+        return lower switch
+        {
+            "date" => FormatDateTimeSafe(now, token.FormatSpec, "yyyy-MM-dd"),
+            "time" => FormatDateTimeSafe(now, token.FormatSpec, "HH:mm:ss"),
+            "datetime" => FormatDateTimeSafe(now, token.FormatSpec, "yyyy-MM-dd HH:mm:ss"),
+            "uuid" => Guid.NewGuid().ToString("D"),
+            "clipboard" => values.TryGetValue("clipboard", out var overrideClip)
+                ? overrideClip
+                : clipboardText,
+            _ => string.Empty,
+        };
+    }
+
+    private static string FormatDateTimeSafe(DateTimeOffset now, string? customFormat, string defaultFormat)
+    {
+        if (string.IsNullOrWhiteSpace(customFormat))
+        {
+            return now.ToString(defaultFormat, CultureInfo.InvariantCulture);
+        }
+
+        try
+        {
+            return now.ToString(customFormat.Trim(), CultureInfo.InvariantCulture);
+        }
+        catch (FormatException)
+        {
+            return now.ToString(defaultFormat, CultureInfo.InvariantCulture);
+        }
+    }
+
+    private static bool TryParseToken(string rawInner, out ParsedToken token)
+    {
+        token = default;
+        var trimmed = rawInner.Trim();
+        if (trimmed.Length == 0)
+        {
             return false;
         }
 
-        var tokenStart = openIdx + 2;
-        var closeIdx = text.IndexOf("}}", tokenStart, StringComparison.Ordinal);
-        if (closeIdx < 0)
+        // Check built-in with optional format specifier: {{date:yyyy/MM/dd}} / {{time:HH:mm}} / {{datetime:...}}
+        // Only treat ':' as a built-in format separator when it precedes any '=' (so defaults/choices like
+        // {{url=https://example.com}} or {{slot=09:00|14:00}} fall through to user variable parsing).
+        var eqIdx = trimmed.IndexOf('=');
+        var colonIdx = trimmed.IndexOf(':');
+        if (colonIdx > 0 && (eqIdx < 0 || colonIdx < eqIdx))
         {
-            start = 0;
-            nextCursor = 0;
-            variableName = string.Empty;
+            var head = trimmed[..colonIdx].Trim();
+            if (head.Equals("date", StringComparison.OrdinalIgnoreCase) ||
+                head.Equals("time", StringComparison.OrdinalIgnoreCase) ||
+                head.Equals("datetime", StringComparison.OrdinalIgnoreCase))
+            {
+                var formatSpec = trimmed[(colonIdx + 1)..].Trim();
+                token = new ParsedToken(ParsedTokenKind.BuiltIn, head.ToLowerInvariant(), null, [], formatSpec);
+                return true;
+            }
+
             return false;
         }
 
-        start = openIdx;
-        nextCursor = closeIdx + 2;
-        variableName = text[tokenStart..closeIdx].Trim();
+        // Check user variable with default/choices: {{var=default}} or {{var=A|B}}
+        if (eqIdx > 0)
+        {
+            var varName = trimmed[..eqIdx].Trim();
+            if (!IsValidVariableName(varName) || IsBuiltInName(varName))
+            {
+                return false;
+            }
+
+            var rhs = trimmed[(eqIdx + 1)..];
+            if (rhs.Contains('|'))
+            {
+                var choices = rhs
+                    .Split('|')
+                    .Select(s => s.Trim())
+                    .Where(s => s.Length > 0)
+                    .Distinct(StringComparer.Ordinal)
+                    .ToList();
+
+                var defaultValue = choices.Count > 0 ? choices[0] : string.Empty;
+                token = new ParsedToken(ParsedTokenKind.UserVariable, varName, defaultValue, choices, null);
+                return true;
+            }
+
+            token = new ParsedToken(ParsedTokenKind.UserVariable, varName, rhs.Trim(), [], null);
+            return true;
+        }
+
+        if (!IsValidVariableName(trimmed))
+        {
+            return false;
+        }
+
+        if (trimmed.Equals("cursor", StringComparison.OrdinalIgnoreCase))
+        {
+            token = new ParsedToken(ParsedTokenKind.Cursor, "cursor", null, [], null);
+            return true;
+        }
+
+        if (IsBuiltInName(trimmed))
+        {
+            token = new ParsedToken(ParsedTokenKind.BuiltIn, trimmed.ToLowerInvariant(), null, [], null);
+            return true;
+        }
+
+        token = new ParsedToken(ParsedTokenKind.UserVariable, trimmed, null, [], null);
         return true;
     }
+
+    [GeneratedRegex(@"\{\{([^{}]*)\}\}", RegexOptions.CultureInvariant)]
+    private static partial Regex TokenRegex();
+
+    private enum ParsedTokenKind
+    {
+        UserVariable,
+        BuiltIn,
+        Cursor,
+    }
+
+    private readonly record struct ParsedToken(
+        ParsedTokenKind Kind,
+        string Name,
+        string? DefaultValue,
+        IReadOnlyList<string> Choices,
+        string? FormatSpec);
 }

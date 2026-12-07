@@ -1,6 +1,7 @@
 using System.Globalization;
 using PressInsert.Core.Contracts;
 using PressInsert.Core.Media;
+using PressInsert.Core.Search;
 
 namespace PressInsert.Core.Data;
 
@@ -80,7 +81,17 @@ public static class ContentOrdering
         IReadOnlyDictionary<long, LibraryRecord> librariesById,
         SearchFilterOptions options,
         SortMode sortMode = SortMode.Manual,
-        SortDirection sortDirection = SortDirection.Asc)
+        SortDirection sortDirection = SortDirection.Asc) =>
+        FilterAndSort(contents, librariesById, options, sortMode, sortDirection, ocrTextLookup: null, enablePinyinMatch: false);
+
+    public static IReadOnlyList<ContentRecord> FilterAndSort(
+        IEnumerable<ContentRecord> contents,
+        IReadOnlyDictionary<long, LibraryRecord> librariesById,
+        SearchFilterOptions options,
+        SortMode sortMode,
+        SortDirection sortDirection,
+        Func<ContentRecord, string?>? ocrTextLookup,
+        bool enablePinyinMatch = true)
     {
         var query = (options.Query ?? string.Empty).Trim();
         var allowedTypes = options.ContentTypes is { Count: > 0 }
@@ -117,7 +128,7 @@ public static class ContentOrdering
                 }
             }
 
-            if (query.Length > 0 && !MatchesQuery(content, librariesById, options, query))
+            if (query.Length > 0 && !MatchesQuery(content, librariesById, options, query, ocrTextLookup, enablePinyinMatch))
             {
                 continue;
             }
@@ -236,41 +247,49 @@ public static class ContentOrdering
         ContentRecord content,
         IReadOnlyDictionary<long, LibraryRecord> librariesById,
         SearchFilterOptions options,
-        string query)
+        string query,
+        Func<ContentRecord, string?>? ocrTextLookup,
+        bool enablePinyinMatch)
     {
-        if (!string.IsNullOrEmpty(content.TextValue) &&
-            content.TextValue.Contains(query, StringComparison.OrdinalIgnoreCase))
+        bool MatchField(string? value) =>
+            !string.IsNullOrEmpty(value) &&
+            (enablePinyinMatch
+                ? PinyinMatcher.Matches(value, query)
+                : value.Contains(query, StringComparison.OrdinalIgnoreCase));
+
+        if (MatchField(content.TextValue))
         {
             return true;
         }
 
-        if (!string.IsNullOrEmpty(content.UrlValue) &&
-            content.UrlValue.Contains(query, StringComparison.OrdinalIgnoreCase))
+        if (MatchField(content.UrlValue))
         {
             return true;
         }
 
-        if (!string.IsNullOrEmpty(content.FilePath) &&
-            content.FilePath.Contains(query, StringComparison.OrdinalIgnoreCase))
+        if (MatchField(content.FilePath))
         {
             return true;
         }
 
-        if (options.MatchNote &&
-            !string.IsNullOrEmpty(content.NoteText) &&
-            content.NoteText.Contains(query, StringComparison.OrdinalIgnoreCase))
+        if (options.MatchNote && MatchField(content.NoteText))
         {
             return true;
         }
 
-        if (content.Tags.Any(t => t.Contains(query, StringComparison.OrdinalIgnoreCase)))
+        if (content.Tags.Any(MatchField))
+        {
+            return true;
+        }
+
+        if (ocrTextLookup is not null && MatchField(ocrTextLookup(content)))
         {
             return true;
         }
 
         if (options.Scope == SearchScope.Global &&
             librariesById.TryGetValue(content.LibraryId, out var lib) &&
-            lib.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
+            MatchField(lib.Name))
         {
             return true;
         }

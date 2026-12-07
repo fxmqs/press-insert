@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading.Channels;
 using PressInsert.Core.Contracts;
@@ -13,15 +14,40 @@ namespace PressInsert.Win32;
 /// </summary>
 public sealed class KeyboardHookService : IKeyboardHookService
 {
+    public static readonly IReadOnlyList<string> DefaultIgnoredProcesses =
+    [
+        "mstsc.exe",
+        "msrdc.exe",
+        "TeamViewer.exe",
+        "AnyDesk.exe",
+        "ToDesk.exe",
+        "SunloginClient.exe",
+        "parsec.exe",
+        "parsecd.exe",
+    ];
+
     private readonly IRapidExpressionParser _parser;
     private readonly TimeSpan _idleResetTimeout;
     private readonly uint _ownProcessId = (uint)Environment.ProcessId;
     private readonly NativeMethods.LowLevelKeyboardProc _hookProcDelegate;
     private readonly object _lifecycleSync = new();
     private readonly object _bufferSync = new();
+    private readonly object _ignoredSync = new();
+
+    private HashSet<string> _ignoredProcesses = BuildNormalizedProcessSet(DefaultIgnoredProcesses);
+    private nint _cachedProcessHwnd;
+    private string? _cachedProcessName;
+    private bool _cachedProcessIgnored;
+    private int _ignoredVersion;
+    private int _cachedIgnoredVersion = -1;
+
+    internal Action? HookCallbackFaultInjectionForTesting { get; set; }
+    internal Func<int, nuint, nint, nint>? CallNextHookOverrideForTesting { get; set; }
 
     private Channel<DirectTriggerDetectedEventArgs>? _dispatchChannel;
     private Task? _dispatchWorker;
+    private Channel<TriggerBufferChangedEventArgs>? _bufferChannel;
+    private Task? _bufferDispatchWorker;
     private Thread? _hookThread;
     private uint _hookThreadId;
     private volatile bool _isInstalled;
@@ -31,6 +57,7 @@ public sealed class KeyboardHookService : IKeyboardHookService
     private string _buffer = string.Empty;
     private nint _lastForegroundHwnd;
     private DateTimeOffset? _lastInputAt;
+    private bool _hadActiveTriggerPrefix;
 
     // Real-time FIFO modifier state tracked directly from WH_KEYBOARD_LL KEYDOWN/KEYUP stream.
     // Necessary on Windows because WH_KEYBOARD_LL fires BEFORE the kernel updates GetAsyncKeyState,
@@ -49,7 +76,20 @@ public sealed class KeyboardHookService : IKeyboardHookService
     public bool IsInstalled => _isInstalled;
     public bool AllowInjectedEvents { get; set; }
 
+    public IReadOnlyCollection<string> IgnoredProcesses
+    {
+        get
+        {
+            lock (_ignoredSync)
+            {
+                return _ignoredProcesses.ToArray();
+            }
+        }
+        set => SetIgnoredProcesses(value);
+    }
+
     public event EventHandler<DirectTriggerDetectedEventArgs>? DirectTriggerDetected;
+    public event EventHandler<TriggerBufferChangedEventArgs>? TriggerBufferChanged;
 
     public KeyboardHookService(IRapidExpressionParser parser, int idleResetSeconds = 8)
     {
@@ -57,6 +97,31 @@ public sealed class KeyboardHookService : IKeyboardHookService
         _idleResetTimeout = TimeSpan.FromSeconds(Math.Max(1, idleResetSeconds));
         _hookProcDelegate = HookCallback;
         AllowInjectedEvents = ReadAllowInjectedFromEnvironment();
+    }
+
+    public void SetIgnoredProcesses(IEnumerable<string>? processNames)
+    {
+        lock (_ignoredSync)
+        {
+            _ignoredProcesses = BuildNormalizedProcessSet(processNames ?? []);
+            _ignoredVersion++;
+        }
+    }
+
+    public bool IsIgnoredProcessName(string? processName)
+    {
+        if (string.IsNullOrWhiteSpace(processName))
+        {
+            return false;
+        }
+
+        string fileName = Path.GetFileName(processName.Trim());
+        string withoutExt = Path.GetFileNameWithoutExtension(fileName);
+        lock (_ignoredSync)
+        {
+            return _ignoredProcesses.Contains(fileName)
+                || (!string.IsNullOrEmpty(withoutExt) && _ignoredProcesses.Contains(withoutExt));
+        }
     }
 
     public void Start()
@@ -72,6 +137,15 @@ public sealed class KeyboardHookService : IKeyboardHookService
             _dispatchChannel = Channel.CreateUnbounded<DirectTriggerDetectedEventArgs>(
                 new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
             _dispatchWorker = Task.Run(() => RunDispatchLoopAsync(_dispatchChannel.Reader));
+
+            _bufferChannel = Channel.CreateBounded<TriggerBufferChangedEventArgs>(
+                new BoundedChannelOptions(64)
+                {
+                    SingleReader = true,
+                    SingleWriter = false,
+                    FullMode = BoundedChannelFullMode.DropOldest,
+                });
+            _bufferDispatchWorker = Task.Run(() => RunBufferDispatchLoopAsync(_bufferChannel.Reader));
 
             var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             _hookThread = new Thread(() => RunHookLoop(ready))
@@ -90,6 +164,8 @@ public sealed class KeyboardHookService : IKeyboardHookService
         uint tid;
         Channel<DirectTriggerDetectedEventArgs>? channel;
         Task? worker;
+        Channel<TriggerBufferChangedEventArgs>? bufferChannel;
+        Task? bufferWorker;
 
         lock (_lifecycleSync)
         {
@@ -97,9 +173,13 @@ public sealed class KeyboardHookService : IKeyboardHookService
             tid = _hookThreadId;
             channel = _dispatchChannel;
             worker = _dispatchWorker;
+            bufferChannel = _bufferChannel;
+            bufferWorker = _bufferDispatchWorker;
             _hookThread = null;
             _dispatchChannel = null;
             _dispatchWorker = null;
+            _bufferChannel = null;
+            _bufferDispatchWorker = null;
         }
 
         if (tid != 0)
@@ -113,6 +193,7 @@ public sealed class KeyboardHookService : IKeyboardHookService
         }
 
         channel?.Writer.TryComplete();
+        bufferChannel?.Writer.TryComplete();
         if (worker is not null)
         {
             try
@@ -125,14 +206,37 @@ public sealed class KeyboardHookService : IKeyboardHookService
             }
         }
 
+        if (bufferWorker is not null)
+        {
+            try
+            {
+                bufferWorker.Wait(TimeSpan.FromSeconds(1));
+            }
+            catch
+            {
+                // Ignore cancellation / handler faults during shutdown.
+            }
+        }
+
         ClearBuffer();
     }
 
     public void ClearBuffer()
     {
+        TriggerBufferChangedEventArgs? clearEvent = null;
         lock (_bufferSync)
         {
             _buffer = string.Empty;
+            if (_hadActiveTriggerPrefix)
+            {
+                _hadActiveTriggerPrefix = false;
+                clearEvent = new TriggerBufferChangedEventArgs(string.Empty, null, _lastForegroundHwnd);
+            }
+        }
+
+        if (clearEvent is not null)
+        {
+            PublishTriggerBufferChanged(clearEvent);
         }
     }
 
@@ -163,7 +267,8 @@ public sealed class KeyboardHookService : IKeyboardHookService
         nint foregroundHwnd,
         bool isOwnProcessForeground,
         DateTimeOffset now,
-        out DirectTriggerDetectedEventArgs? detectedEvent)
+        out DirectTriggerDetectedEventArgs? detectedEvent,
+        bool isIgnoredProcessForeground = false)
     {
         detectedEvent = null;
 
@@ -177,70 +282,141 @@ public sealed class KeyboardHookService : IKeyboardHookService
             return false;
         }
 
+        bool swallow = false;
+        TriggerBufferChangedEventArgs? bufferChange = null;
+
         lock (_bufferSync)
         {
-            if (isOwnProcessForeground)
+            if (isOwnProcessForeground || isIgnoredProcessForeground)
             {
                 _buffer = string.Empty;
                 _lastInputAt = now;
-                return false;
+                bufferChange = EvaluateTriggerBufferChangeLocked(foregroundHwnd);
             }
-
-            if (_lastForegroundHwnd != foregroundHwnd)
+            else
             {
-                _lastForegroundHwnd = foregroundHwnd;
-                _buffer = string.Empty;
-            }
-
-            if (_lastInputAt.HasValue && (now - _lastInputAt.Value) > _idleResetTimeout)
-            {
-                _buffer = string.Empty;
-            }
-
-            if (vkCode == NativeMethods.VK_RETURN)
-            {
-                bool swallow = false;
-                if (_buffer.Length > 0)
+                if (_lastForegroundHwnd != foregroundHwnd)
                 {
-                    ParsedTriggerExpression? parsed = _parser.ExtractDirectTrigger(_buffer);
-                    if (parsed is not null)
+                    _lastForegroundHwnd = foregroundHwnd;
+                    _buffer = string.Empty;
+                }
+
+                if (_lastInputAt.HasValue && (now - _lastInputAt.Value) > _idleResetTimeout)
+                {
+                    _buffer = string.Empty;
+                }
+
+                if (vkCode == NativeMethods.VK_RETURN)
+                {
+                    if (_buffer.Length > 0)
                     {
-                        detectedEvent = new DirectTriggerDetectedEventArgs(parsed, foregroundHwnd);
-                        swallow = true;
+                        ParsedTriggerExpression? parsed = _parser.ExtractDirectTrigger(_buffer);
+                        if (parsed is not null)
+                        {
+                            detectedEvent = new DirectTriggerDetectedEventArgs(parsed, foregroundHwnd);
+                            swallow = true;
+                        }
                     }
+
+                    _buffer = string.Empty;
+                    _lastInputAt = now;
+                    bufferChange = EvaluateTriggerBufferChangeLocked(foregroundHwnd);
                 }
-
-                _buffer = string.Empty;
-                _lastInputAt = now;
-                return swallow;
-            }
-
-            if (isShortcutModifierPressed)
-            {
-                _lastInputAt = now;
-                return false;
-            }
-
-            if (vkCode == NativeMethods.VK_BACK)
-            {
-                if (_buffer.Length > 0)
+                else if (vkCode == NativeMethods.VK_ESCAPE)
                 {
-                    _buffer = PopLastScalar(_buffer);
+                    _buffer = string.Empty;
+                    _lastInputAt = now;
+                    bufferChange = EvaluateTriggerBufferChangeLocked(foregroundHwnd);
                 }
-                _lastInputAt = now;
-                return false;
-            }
+                else if (isShortcutModifierPressed)
+                {
+                    _lastInputAt = now;
+                }
+                else if (vkCode == NativeMethods.VK_BACK)
+                {
+                    if (_buffer.Length > 0)
+                    {
+                        _buffer = PopLastScalar(_buffer);
+                    }
+                    _lastInputAt = now;
+                    bufferChange = EvaluateTriggerBufferChangeLocked(foregroundHwnd);
+                }
+                else
+                {
+                    if (translatedChar.HasValue)
+                    {
+                        _buffer = _parser.AppendBufferCharWithLimit(
+                            _buffer,
+                            translatedChar.Value,
+                            PressInsertConstants.MaxTriggerBufferBytes);
+                    }
 
-            if (translatedChar.HasValue)
+                    _lastInputAt = now;
+                    bufferChange = EvaluateTriggerBufferChangeLocked(foregroundHwnd);
+                }
+            }
+        }
+
+        if (bufferChange is not null)
+        {
+            PublishTriggerBufferChanged(bufferChange);
+        }
+
+        return swallow;
+    }
+
+    private TriggerBufferChangedEventArgs? EvaluateTriggerBufferChangeLocked(nint foregroundHwnd)
+    {
+        if (_parser.TryExtractActiveTriggerPrefix(_buffer, out TriggerMode prefixMode, out string queryText))
+        {
+            _hadActiveTriggerPrefix = true;
+            string prefix = prefixMode switch
             {
-                _buffer = _parser.AppendBufferCharWithLimit(
-                    _buffer,
-                    translatedChar.Value,
-                    PressInsertConstants.MaxTriggerBufferBytes);
-            }
+                TriggerMode.Multimodal => "*-",
+                TriggerMode.PlainText => "=-",
+                _ => "--",
+            };
+            return new TriggerBufferChangedEventArgs(prefix + queryText, prefixMode, foregroundHwnd);
+        }
 
-            _lastInputAt = now;
-            return false;
+        if (_hadActiveTriggerPrefix)
+        {
+            _hadActiveTriggerPrefix = false;
+            return new TriggerBufferChangedEventArgs(string.Empty, null, foregroundHwnd);
+        }
+
+        return null;
+    }
+
+    private void PublishTriggerBufferChanged(TriggerBufferChangedEventArgs args)
+    {
+        Channel<TriggerBufferChangedEventArgs>? channel = _bufferChannel;
+        if (channel is not null)
+        {
+            _ = channel.Writer.TryWrite(args);
+            return;
+        }
+
+        SafeInvokeTriggerBufferChanged(args);
+    }
+
+    private async Task RunBufferDispatchLoopAsync(ChannelReader<TriggerBufferChangedEventArgs> reader)
+    {
+        await foreach (TriggerBufferChangedEventArgs args in reader.ReadAllAsync().ConfigureAwait(false))
+        {
+            SafeInvokeTriggerBufferChanged(args);
+        }
+    }
+
+    private void SafeInvokeTriggerBufferChanged(TriggerBufferChangedEventArgs args)
+    {
+        try
+        {
+            TriggerBufferChanged?.Invoke(this, args);
+        }
+        catch
+        {
+            // Isolate subscriber exceptions from breaking the hook buffer dispatch loop.
         }
     }
 
@@ -299,66 +475,179 @@ public sealed class KeyboardHookService : IKeyboardHookService
         _lastModifierEventTickMs = 0;
     }
 
+    internal nint InvokeHookCallbackForTesting(int nCode, nuint wParam, nint lParam) =>
+        HookCallback(nCode, wParam, lParam);
+
     private nint HookCallback(int nCode, nuint wParam, nint lParam)
     {
-        if (nCode < 0)
+        try
         {
-            return NativeMethods.CallNextHookEx(0, nCode, wParam, lParam);
-        }
+            HookCallbackFaultInjectionForTesting?.Invoke();
 
-        uint message = (uint)wParam;
-        bool isKeyDown = message == NativeMethods.WM_KEYDOWN || message == NativeMethods.WM_SYSKEYDOWN;
-        bool isKeyUp = message == NativeMethods.WM_KEYUP || message == NativeMethods.WM_SYSKEYUP;
-        if (!isKeyDown && !isKeyUp)
-        {
-            return NativeMethods.CallNextHookEx(0, nCode, wParam, lParam);
-        }
-
-        NativeMethods.KBDLLHOOKSTRUCT kb = Marshal.PtrToStructure<NativeMethods.KBDLLHOOKSTRUCT>(lParam);
-
-        // Update FIFO modifier tracking on both KEYDOWN and KEYUP before filtering/translating.
-        if (UpdateModifierState(kb.vkCode, isKeyDown))
-        {
-            return NativeMethods.CallNextHookEx(0, nCode, wParam, lParam);
-        }
-
-        if (!isKeyDown)
-        {
-            return NativeMethods.CallNextHookEx(0, nCode, wParam, lParam);
-        }
-
-        bool isInjected = (kb.flags & (NativeMethods.LLKHF_INJECTED | NativeMethods.LLKHF_LOWER_IL_INJECTED)) != 0;
-
-        nint foregroundHwnd = NativeMethods.GetForegroundWindow();
-        bool isOwnForeground = IsOwnForeground(foregroundHwnd);
-        bool isShortcutMod = IsShortcutModifierActive();
-
-        char? translated = null;
-        if (kb.vkCode != NativeMethods.VK_RETURN && kb.vkCode != NativeMethods.VK_BACK && !isShortcutMod && !isOwnForeground)
-        {
-            translated = MapVirtualKeyToChar(kb.vkCode, kb.scanCode, IsShiftActive(), foregroundHwnd);
-        }
-
-        bool swallow = ProcessKeyEvent(
-            kb.vkCode,
-            translated,
-            isInjected,
-            isShortcutMod,
-            foregroundHwnd,
-            isOwnForeground,
-            DateTimeOffset.UtcNow,
-            out DirectTriggerDetectedEventArgs? detected);
-
-        if (swallow && detected is not null)
-        {
-            Channel<DirectTriggerDetectedEventArgs>? channel = _dispatchChannel;
-            if (channel is not null && channel.Writer.TryWrite(detected))
+            if (nCode < 0)
             {
-                return 1;
+                return InvokeCallNextHookEx(nCode, wParam, lParam);
+            }
+
+            uint message = (uint)wParam;
+            bool isKeyDown = message == NativeMethods.WM_KEYDOWN || message == NativeMethods.WM_SYSKEYDOWN;
+            bool isKeyUp = message == NativeMethods.WM_KEYUP || message == NativeMethods.WM_SYSKEYUP;
+            if (!isKeyDown && !isKeyUp)
+            {
+                return InvokeCallNextHookEx(nCode, wParam, lParam);
+            }
+
+            NativeMethods.KBDLLHOOKSTRUCT kb = Marshal.PtrToStructure<NativeMethods.KBDLLHOOKSTRUCT>(lParam);
+
+            // Update FIFO modifier tracking on both KEYDOWN and KEYUP before filtering/translating.
+            if (UpdateModifierState(kb.vkCode, isKeyDown))
+            {
+                return InvokeCallNextHookEx(nCode, wParam, lParam);
+            }
+
+            if (!isKeyDown)
+            {
+                return InvokeCallNextHookEx(nCode, wParam, lParam);
+            }
+
+            bool isInjected = (kb.flags & (NativeMethods.LLKHF_INJECTED | NativeMethods.LLKHF_LOWER_IL_INJECTED)) != 0;
+
+            nint foregroundHwnd = NativeMethods.GetForegroundWindow();
+            bool isOwnForeground = IsOwnForeground(foregroundHwnd);
+            bool isIgnoredForeground = !isOwnForeground && IsIgnoredForegroundCached(foregroundHwnd);
+            bool isShortcutMod = IsShortcutModifierActive();
+
+            char? translated = null;
+            if (kb.vkCode != NativeMethods.VK_RETURN
+                && kb.vkCode != NativeMethods.VK_BACK
+                && kb.vkCode != NativeMethods.VK_ESCAPE
+                && !isShortcutMod
+                && !isOwnForeground
+                && !isIgnoredForeground)
+            {
+                translated = MapVirtualKeyToChar(kb.vkCode, kb.scanCode, IsShiftActive(), foregroundHwnd);
+            }
+
+            bool swallow = ProcessKeyEvent(
+                kb.vkCode,
+                translated,
+                isInjected,
+                isShortcutMod,
+                foregroundHwnd,
+                isOwnForeground,
+                DateTimeOffset.UtcNow,
+                out DirectTriggerDetectedEventArgs? detected,
+                isIgnoredForeground);
+
+            if (swallow && detected is not null)
+            {
+                Channel<DirectTriggerDetectedEventArgs>? channel = _dispatchChannel;
+                if (channel is not null && channel.Writer.TryWrite(detected))
+                {
+                    return 1;
+                }
+            }
+
+            return InvokeCallNextHookEx(nCode, wParam, lParam);
+        }
+        catch (Exception ex)
+        {
+            // Never let managed exceptions cross the WH_KEYBOARD_LL boundary or Windows will silently unhook us.
+            Debug.WriteLine($"[KeyboardHookService] HookCallback isolated exception: {ex.GetType().Name}");
+            return InvokeCallNextHookEx(nCode, wParam, lParam);
+        }
+    }
+
+    private nint InvokeCallNextHookEx(int nCode, nuint wParam, nint lParam) =>
+        CallNextHookOverrideForTesting is not null
+            ? CallNextHookOverrideForTesting(nCode, wParam, lParam)
+            : NativeMethods.CallNextHookEx(0, nCode, wParam, lParam);
+
+    private bool IsIgnoredForegroundCached(nint foregroundHwnd)
+    {
+        if (foregroundHwnd == 0)
+        {
+            return false;
+        }
+
+        int currentVersion;
+        lock (_ignoredSync)
+        {
+            if (_ignoredProcesses.Count == 0)
+            {
+                return false;
+            }
+            currentVersion = _ignoredVersion;
+        }
+
+        if (_cachedProcessHwnd == foregroundHwnd && _cachedIgnoredVersion == currentVersion)
+        {
+            return _cachedProcessIgnored;
+        }
+
+        string? procName = _cachedProcessHwnd == foregroundHwnd
+            ? _cachedProcessName
+            : TryResolveWindowProcessName(foregroundHwnd);
+
+        _cachedProcessHwnd = foregroundHwnd;
+        _cachedProcessName = procName;
+        _cachedProcessIgnored = IsIgnoredProcessName(procName);
+        _cachedIgnoredVersion = currentVersion;
+        return _cachedProcessIgnored;
+    }
+
+    private static unsafe string? TryResolveWindowProcessName(nint hwnd)
+    {
+        _ = NativeMethods.GetWindowThreadProcessId(hwnd, out uint pid);
+        if (pid == 0)
+        {
+            return null;
+        }
+
+        nint hProcess = NativeMethods.OpenProcess(NativeMethods.PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (hProcess == 0)
+        {
+            return null;
+        }
+
+        try
+        {
+            char* buffer = stackalloc char[1024];
+            uint size = 1024;
+            if (!NativeMethods.QueryFullProcessImageNameW(hProcess, 0, buffer, ref size) || size == 0)
+            {
+                return null;
+            }
+
+            return Path.GetFileName(new string(buffer, 0, (int)size));
+        }
+        finally
+        {
+            _ = NativeMethods.CloseHandle(hProcess);
+        }
+    }
+
+    private static HashSet<string> BuildNormalizedProcessSet(IEnumerable<string> processNames)
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string raw in processNames)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                continue;
+            }
+            string fileName = Path.GetFileName(raw.Trim());
+            if (!string.IsNullOrEmpty(fileName))
+            {
+                set.Add(fileName);
+                string withoutExt = Path.GetFileNameWithoutExtension(fileName);
+                if (!string.IsNullOrEmpty(withoutExt))
+                {
+                    set.Add(withoutExt);
+                }
             }
         }
-
-        return NativeMethods.CallNextHookEx(0, nCode, wParam, lParam);
+        return set;
     }
 
     private async Task RunDispatchLoopAsync(ChannelReader<DirectTriggerDetectedEventArgs> reader)

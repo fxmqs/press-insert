@@ -3,6 +3,7 @@ using PressInsert.Core.Contracts;
 using PressInsert.Core.Data;
 using PressInsert.Core.ImportExport;
 using PressInsert.Core.Insertion;
+using PressInsert.Core.Ocr;
 using PressInsert.Core.Parsing;
 using PressInsert.Core.Templates;
 using PressInsert.Win32;
@@ -21,6 +22,9 @@ public static class ServiceBootstrapper
         logger.Info("Bootstrap", "Wiring production PressInsert.Core + PressInsert.Win32 service graph.");
 
         var database = new PressInsertDatabase();
+        var dataPaths = new DataPaths(database.AppDataDirectory, database.DatabasePath);
+        var ocrIndexStore = new OcrIndexStore(dataPaths.OcrCachePath);
+        var pasteStack = new PasteStackState();
         var expressionParser = new RapidExpressionParser();
         var templateEngine = new TemplateEngine();
         var insertPlanner = new InsertSequencePlanner(templateEngine);
@@ -36,6 +40,7 @@ public static class ServiceBootstrapper
         var clipboardMonitor = new ClipboardMonitorService(clipboardEngine, clipboardMediaDirectory: null);
         var keyboardHook = new KeyboardHookService(expressionParser, InsertTimingConfig.Default.TriggerBufferIdleResetSeconds);
         var globalHotkey = new GlobalHotkeyService();
+        var ocrService = new WindowsOcrService();
         var pasteExecutor = new PasteExecutor(
             database,
             templateEngine,
@@ -44,7 +49,8 @@ public static class ServiceBootstrapper
             clipboardMonitor,
             foregroundTracker,
             keyboardHook,
-            InsertTimingConfig.Default);
+            InsertTimingConfig.Default,
+            ocrTextLookup: ocrIndexStore.GetValidTextOrNull);
         var systemTray = new SystemTrayService(autoStart);
 
         return new ProductionAppServices(
@@ -54,6 +60,8 @@ public static class ServiceBootstrapper
             insertPlanner,
             archiveService,
             findLostFilesService,
+            ocrIndexStore,
+            pasteStack,
             clipboardEngine,
             clipboardMonitor,
             foregroundTracker,
@@ -62,7 +70,8 @@ public static class ServiceBootstrapper
             pasteExecutor,
             systemTray,
             autoStart,
-            dwmHelper);
+            dwmHelper,
+            ocrService);
     }
 
     private sealed class ProductionAppServices(
@@ -72,6 +81,8 @@ public static class ServiceBootstrapper
         IInsertSequencePlanner insertPlanner,
         IArchiveService archiveService,
         IFindLostFilesService findLostFilesService,
+        OcrIndexStore ocrIndexStore,
+        PasteStackState pasteStack,
         ClipboardEngine clipboardEngine,
         IClipboardMonitorService clipboardMonitor,
         IForegroundTracker foregroundTracker,
@@ -80,7 +91,8 @@ public static class ServiceBootstrapper
         IPasteExecutor pasteExecutor,
         ISystemTrayService systemTray,
         IAutoStartService autoStart,
-        IDwmHelper dwmHelper) : IAppServices
+        IDwmHelper dwmHelper,
+        IOcrService ocrService) : IAppServices
     {
         private readonly ClipboardEngine _clipboardEngineDisposable = clipboardEngine;
         private bool _disposed;
@@ -91,6 +103,8 @@ public static class ServiceBootstrapper
         public IInsertSequencePlanner InsertPlanner { get; } = insertPlanner;
         public IArchiveService ArchiveService { get; } = archiveService;
         public IFindLostFilesService FindLostFilesService { get; } = findLostFilesService;
+        public OcrIndexStore OcrIndexStore { get; } = ocrIndexStore;
+        public PasteStackState PasteStack { get; } = pasteStack;
         public IClipboardEngine ClipboardEngine => _clipboardEngineDisposable;
         public IClipboardMonitorService ClipboardMonitor { get; } = clipboardMonitor;
         public IForegroundTracker ForegroundTracker { get; } = foregroundTracker;
@@ -100,6 +114,7 @@ public static class ServiceBootstrapper
         public ISystemTrayService SystemTray { get; } = systemTray;
         public IAutoStartService AutoStart { get; } = autoStart;
         public IDwmHelper DwmHelper { get; } = dwmHelper;
+        public IOcrService OcrService { get; } = ocrService;
         public bool IsProductionWired => true;
 
         public void Dispose()

@@ -1,4 +1,6 @@
 using PressInsert.Core.Contracts;
+using PressInsert.Core.Insertion;
+using PressInsert.Core.Templates;
 using Xunit;
 
 namespace PressInsert.Win32.Tests;
@@ -401,6 +403,318 @@ public sealed class PasteExecutorTests
         Assert.Equal([11], backspaceCounts);
         Assert.True(promptOpenedAtMs - backspaceSentAtMs >= 20, "Prompt must wait for queued backspaces before stealing focus.");
         Assert.Equal(1, pasteCalls);
+        Assert.Equal(1, clipboard.RestoreCount);
+    }
+
+    [Fact]
+    public async Task ExecuteDirectInsertAsync_ResolvesBuiltInClipboardAndSendsLeftArrowsForCursorPlaceholder()
+    {
+        var realTemplateEngine = new TemplateEngine();
+        var realPlanner = new InsertSequencePlanner(realTemplateEngine);
+        var db = new FakeDatabase
+        {
+            MatchingContents = [CreateTextContent(7, "Review({{clipboard}} -> {{cursor}})", alias: "rev")],
+        };
+        var clipboard = new FakeClipboardEngine();
+        clipboard.SetText("ORIGINAL_CLIP");
+        clipboard.WrittenTexts.Clear();
+
+        var tracker = new FakeForegroundTracker { HasFocus = true };
+        var timing = InsertTimingConfig.Default with
+        {
+            TextPostPasteRestoreDelayMs = 0,
+            TextClipboardReadyTimeoutMs = 50,
+            TextClipboardPollIntervalMs = 5,
+        };
+        var executor = new PasteExecutor(
+            db,
+            realTemplateEngine,
+            realPlanner,
+            clipboard,
+            new FakeClipboardMonitor(),
+            tracker,
+            keyboardHook: null,
+            timingConfig: timing);
+
+        var leftArrowCounts = new List<int>();
+        bool promptCalled = false;
+        executor.SendBackspacesHook = (_, _, _) => true;
+        executor.SendPasteHook = _ => true;
+        executor.SendLeftArrowsHook = (count, _, _) =>
+        {
+            leftArrowCounts.Add(count);
+            return true;
+        };
+
+        var trigger = new ParsedTriggerExpression("--", [RapidToken.FromAlias("rev")], 5);
+        InsertResult result = await executor.ExecuteDirectInsertAsync(
+            trigger,
+            CreateExternalTarget(),
+            (_, _) =>
+            {
+                promptCalled = true;
+                return Task.FromResult<IReadOnlyDictionary<string, string>?>(new Dictionary<string, string>());
+            });
+
+        Assert.True(result.Success, result.Message);
+        Assert.False(promptCalled); // Built-in {{clipboard}} and {{cursor}} must not prompt.
+        Assert.Single(clipboard.WrittenTexts);
+        Assert.Equal("Review(ORIGINAL_CLIP -> )", clipboard.WrittenTexts[0]);
+        Assert.Equal([1], leftArrowCounts);
+        Assert.Equal(1, clipboard.RestoreCount);
+
+        // Safety clamp verification for excessive backsteps.
+        leftArrowCounts.Clear();
+        Assert.True(executor.SendLeftArrows(PressInsertConstants.MaxCursorBacksteps + 500));
+        Assert.Equal([PressInsertConstants.MaxCursorBacksteps], leftArrowCounts);
+    }
+
+    [Fact]
+    public async Task ExecuteOrderedInsertAsync_PlainTextModeAndTerminalDegradeFileWithOcrText()
+    {
+        string tempImage = Path.Combine(Path.GetTempPath(), $"pi-ocr-degrade-{Guid.NewGuid():N}.png");
+        await File.WriteAllBytesAsync(tempImage, [0x89, 0x50, 0x4E, 0x47]);
+
+        try
+        {
+            var realTemplateEngine = new TemplateEngine();
+            var realPlanner = new InsertSequencePlanner(realTemplateEngine);
+            var clipboard = new FakeClipboardEngine();
+            var tracker = new FakeForegroundTracker { HasFocus = true };
+            var timing = InsertTimingConfig.Default with
+            {
+                TextPostPasteRestoreDelayMs = 0,
+                TextClipboardReadyTimeoutMs = 50,
+                TextClipboardPollIntervalMs = 5,
+            };
+            var executor = new PasteExecutor(
+                new FakeDatabase(),
+                realTemplateEngine,
+                realPlanner,
+                clipboard,
+                new FakeClipboardMonitor(),
+                tracker,
+                keyboardHook: null,
+                timingConfig: timing,
+                ocrTextLookup: path => string.Equals(path, tempImage, StringComparison.OrdinalIgnoreCase)
+                    ? "Invoice #2026"
+                    : null);
+
+            var pasteCtrlShiftVFlags = new List<bool>();
+            executor.SendPasteHook = ctrlShiftV =>
+            {
+                pasteCtrlShiftVFlags.Add(ctrlShiftV);
+                return true;
+            };
+
+            var fileRecord = new ContentRecord(
+                Id: 20,
+                RapidId: 20,
+                LibraryId: 2,
+                ContentType: ContentType.File,
+                TextValue: null,
+                FilePath: tempImage,
+                NoteText: null,
+                Tags: [],
+                ContentFingerprint: null,
+                IsStarred: false,
+                Position: 0,
+                CreatedAt: 0,
+                UpdatedAt: 0,
+                UrlValue: null,
+                ThumbnailPath: null,
+                ThumbnailFingerprint: null,
+                RapidAlias: "img20");
+
+            // 1. PlainText mode (=-) on regular window degrades file to filename + OCR text without CF_HDROP.
+            InsertResult plainResult = await executor.ExecuteOrderedInsertAsync(
+                [fileRecord],
+                CreateExternalTarget(),
+                TriggerMode.PlainText);
+
+            Assert.True(plainResult.Success, plainResult.Message);
+            Assert.Single(clipboard.WrittenTexts);
+            Assert.Contains(Path.GetFileName(tempImage), clipboard.WrittenTexts[0]);
+            Assert.Contains("Invoice #2026", clipboard.WrittenTexts[0]);
+            Assert.Equal([false], pasteCtrlShiftVFlags);
+
+            // 2. Terminal target in Standard mode also degrades file to text+OCR and pastes via Ctrl+Shift+V.
+            clipboard.WrittenTexts.Clear();
+            pasteCtrlShiftVFlags.Clear();
+            TargetWindowSnapshot terminalTarget = CreateExternalTarget() with
+            {
+                ProcessName = "WindowsTerminal.exe",
+                IsTerminal = true,
+            };
+
+            InsertResult termResult = await executor.ExecuteOrderedInsertAsync(
+                [fileRecord],
+                terminalTarget,
+                TriggerMode.Standard);
+
+            Assert.True(termResult.Success, termResult.Message);
+            Assert.Single(clipboard.WrittenTexts);
+            Assert.Contains(Path.GetFileName(tempImage), clipboard.WrittenTexts[0]);
+            Assert.Contains("Invoice #2026", clipboard.WrittenTexts[0]);
+            Assert.Equal([true], pasteCtrlShiftVFlags);
+        }
+        finally
+        {
+            if (File.Exists(tempImage)) File.Delete(tempImage);
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteDirectInsertAsync_TextWithCursorFollowedByFileStep_SendsZeroLeftArrows()
+    {
+        string tempInvoice = Path.Combine(Path.GetTempPath(), $"pi-cursor-file-{Guid.NewGuid():N}.png");
+        await File.WriteAllBytesAsync(tempInvoice, [0x89, 0x50, 0x4E, 0x47]);
+
+        try
+        {
+            var realTemplateEngine = new TemplateEngine();
+            var realPlanner = new InsertSequencePlanner(realTemplateEngine);
+            var textWithCursor = CreateTextContent(31, "Prefix {{cursor}} suffix", alias: "tpl_cursor");
+            var fileRecord = new ContentRecord(
+                Id: 32,
+                RapidId: 32,
+                LibraryId: 2,
+                ContentType: ContentType.File,
+                TextValue: null,
+                FilePath: tempInvoice,
+                NoteText: null,
+                Tags: [],
+                ContentFingerprint: null,
+                IsStarred: false,
+                Position: 1,
+                CreatedAt: 0,
+                UpdatedAt: 0,
+                UrlValue: null,
+                ThumbnailPath: null,
+                ThumbnailFingerprint: null,
+                RapidAlias: "invoice");
+
+            var db = new FakeDatabase { MatchingContents = [textWithCursor, fileRecord] };
+            var clipboard = new FakeClipboardEngine();
+            var tracker = new FakeForegroundTracker { HasFocus = true };
+            var timing = InsertTimingConfig.Default with
+            {
+                TextPostPasteRestoreDelayMs = 0,
+                FilePostPasteRestoreDelayMs = 0,
+                InterPartTextDelayMs = 0,
+                InterPartFileDelayMs = 0,
+                TextClipboardReadyTimeoutMs = 50,
+                FileClipboardReadyTimeoutMs = 50,
+            };
+
+            var executor = new PasteExecutor(
+                db,
+                realTemplateEngine,
+                realPlanner,
+                clipboard,
+                new FakeClipboardMonitor(),
+                tracker,
+                keyboardHook: null,
+                timingConfig: timing);
+
+            int leftArrowCalls = 0;
+            int pasteCalls = 0;
+            executor.SendBackspacesHook = (_, _, _) => true;
+            executor.SendPasteHook = _ =>
+            {
+                pasteCalls++;
+                return true;
+            };
+            executor.SendLeftArrowsHook = (_, _, _) =>
+            {
+                leftArrowCalls++;
+                return true;
+            };
+
+            var trigger = new ParsedTriggerExpression(
+                "*-",
+                [RapidToken.FromAlias("tpl_cursor"), RapidToken.FromAlias("invoice")],
+                20);
+
+            InsertResult result = await executor.ExecuteDirectInsertAsync(
+                trigger,
+                CreateExternalTarget(),
+                (_, _) => Task.FromResult<IReadOnlyDictionary<string, string>?>(new Dictionary<string, string>()));
+
+            Assert.True(result.Success, result.Message);
+            Assert.Equal(2, pasteCalls);
+            Assert.Equal(0, leftArrowCalls);
+            Assert.Single(clipboard.WrittenTexts);
+            Assert.Equal("Prefix  suffix", clipboard.WrittenTexts[0]);
+            Assert.Equal(1, clipboard.RestoreCount);
+        }
+        finally
+        {
+            if (File.Exists(tempInvoice)) File.Delete(tempInvoice);
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteDirectInsertWithSpecsAsync_ForwardsDefaultsAndChoicesSpecsToPrompt()
+    {
+        var realTemplateEngine = new TemplateEngine();
+        var realPlanner = new InsertSequencePlanner(realTemplateEngine);
+        var db = new FakeDatabase
+        {
+            MatchingContents = [CreateTextContent(41, "Tone={{tone=Direct}}, Lang={{lang=ZH|EN|JP}}", alias: "tpl_spec")],
+        };
+        var clipboard = new FakeClipboardEngine();
+        var tracker = new FakeForegroundTracker { HasFocus = true };
+        var timing = InsertTimingConfig.Default with
+        {
+            TextPostPasteRestoreDelayMs = 0,
+            TextClipboardReadyTimeoutMs = 50,
+            TextClipboardPollIntervalMs = 5,
+        };
+        var executor = new PasteExecutor(
+            db,
+            realTemplateEngine,
+            realPlanner,
+            clipboard,
+            new FakeClipboardMonitor(),
+            tracker,
+            keyboardHook: null,
+            timingConfig: timing);
+
+        executor.SendBackspacesHook = (_, _, _) => true;
+        executor.SendPasteHook = _ => true;
+
+        IReadOnlyList<TemplateVariableSpec>? receivedSpecs = null;
+        var trigger = new ParsedTriggerExpression("--", [RapidToken.FromAlias("tpl_spec")], 10);
+
+        // Invoke through IPasteExecutor interface to prove interface dispatch bypasses the DIM fallback.
+        IPasteExecutor interfaceExecutor = executor;
+        InsertResult result = await interfaceExecutor.ExecuteDirectInsertWithSpecsAsync(
+            trigger,
+            CreateExternalTarget(),
+            (specs, _) =>
+            {
+                receivedSpecs = specs;
+                return Task.FromResult<IReadOnlyDictionary<string, string>?>(new Dictionary<string, string>
+                {
+                    ["tone"] = specs[0].DefaultValue ?? string.Empty,
+                    ["lang"] = specs[1].Choices[1],
+                });
+            });
+
+        Assert.True(result.Success, result.Message);
+        Assert.NotNull(receivedSpecs);
+        Assert.Equal(2, receivedSpecs!.Count);
+        Assert.Equal("tone", receivedSpecs[0].Name);
+        Assert.Equal("Direct", receivedSpecs[0].DefaultValue);
+        Assert.Empty(receivedSpecs[0].Choices);
+
+        Assert.Equal("lang", receivedSpecs[1].Name);
+        Assert.Equal("ZH", receivedSpecs[1].DefaultValue);
+        Assert.Equal(["ZH", "EN", "JP"], receivedSpecs[1].Choices);
+
+        Assert.Single(clipboard.WrittenTexts);
+        Assert.Equal("Tone=Direct, Lang=EN", clipboard.WrittenTexts[0]);
         Assert.Equal(1, clipboard.RestoreCount);
     }
 

@@ -39,6 +39,13 @@ public sealed class Win32ClipboardSnapshot : IClipboardSnapshot
 /// </summary>
 public sealed class ClipboardEngine : IClipboardEngine, IDisposable
 {
+    public const string FormatExcludeFromMonitorProcessing = "ExcludeClipboardContentFromMonitorProcessing";
+    public const string FormatCanIncludeInClipboardHistory = "CanIncludeInClipboardHistory";
+    public const string FormatClipboardViewerIgnore = "Clipboard Viewer Ignore";
+
+    public static IReadOnlyList<string> DefaultBlockedPasswordManagerProcesses =>
+        PressInsertConstants.DefaultPasswordManagerProcesses;
+
     private const int OpenRetryCount = 25;
     private const int OpenRetryDelayMs = 10;
 
@@ -126,6 +133,185 @@ public sealed class ClipboardEngine : IClipboardEngine, IDisposable
     }
 
     public uint GetSequenceNumber() => NativeMethods.GetClipboardSequenceNumber();
+
+    /// <summary>
+    /// Inspects Windows privacy clipboard formats (<c>ExcludeClipboardContentFromMonitorProcessing</c>,
+    /// <c>CanIncludeInClipboardHistory=0</c>, <c>Clipboard Viewer Ignore</c>) and clipboard owner/foreground
+    /// password-manager processes WITHOUT reading <c>CF_UNICODETEXT</c> plaintext into managed memory.
+    /// </summary>
+    public bool TryInspectSensitiveClipboard(
+        out string? reason,
+        out string? sourceProcess,
+        IReadOnlyCollection<string>? additionalBlockedProcesses = null)
+    {
+        (bool blocked, string? blockReason, string? proc) = _sta.Invoke(
+            () => InspectSensitiveClipboardCore(additionalBlockedProcesses));
+        reason = blockReason;
+        sourceProcess = proc;
+        return blocked;
+    }
+
+    /// <summary>
+    /// Evaluates whether a process name matches the built-in or caller-supplied password manager list.
+    /// </summary>
+    public static bool IsBlockedPasswordManagerProcess(
+        string? processName,
+        IReadOnlyCollection<string>? additionalBlockedProcesses = null)
+    {
+        if (string.IsNullOrWhiteSpace(processName))
+        {
+            return false;
+        }
+
+        string fileName = Path.GetFileName(processName.Trim());
+        string withoutExt = Path.GetFileNameWithoutExtension(fileName);
+
+        foreach (string candidate in DefaultBlockedPasswordManagerProcesses)
+        {
+            if (MatchesProcessName(fileName, withoutExt, candidate))
+            {
+                return true;
+            }
+        }
+
+        if (additionalBlockedProcesses is not null)
+        {
+            foreach (string candidate in additionalBlockedProcesses)
+            {
+                if (!string.IsNullOrWhiteSpace(candidate) && MatchesProcessName(fileName, withoutExt, candidate))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool MatchesProcessName(string fileName, string withoutExt, string candidate)
+    {
+        string normalized = Path.GetFileName(candidate.Trim());
+        if (string.Equals(fileName, normalized, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        string candidateWithoutExt = Path.GetFileNameWithoutExtension(normalized);
+        return !string.IsNullOrEmpty(candidateWithoutExt) &&
+            string.Equals(withoutExt, candidateWithoutExt, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private (bool Blocked, string? Reason, string? SourceProcess) InspectSensitiveClipboardCore(
+        IReadOnlyCollection<string>? additionalBlockedProcesses)
+    {
+        string? sourceProcess = TryGetClipboardSourceProcessName();
+
+        // 1. Standard zero-read marker formats checked before opening clipboard.
+        uint excludeFmt = NativeMethods.RegisterClipboardFormatW(FormatExcludeFromMonitorProcessing);
+        if (excludeFmt != 0 && NativeMethods.IsClipboardFormatAvailable(excludeFmt))
+        {
+            return (true, FormatExcludeFromMonitorProcessing, sourceProcess);
+        }
+
+        uint viewerIgnoreFmt = NativeMethods.RegisterClipboardFormatW(FormatClipboardViewerIgnore);
+        if (viewerIgnoreFmt != 0 && NativeMethods.IsClipboardFormatAvailable(viewerIgnoreFmt))
+        {
+            return (true, FormatClipboardViewerIgnore, sourceProcess);
+        }
+
+        // 2. CanIncludeInClipboardHistory: DWORD == 0 explicitly blocks history capture.
+        uint historyFmt = NativeMethods.RegisterClipboardFormatW(FormatCanIncludeInClipboardHistory);
+        if (historyFmt != 0 && NativeMethods.IsClipboardFormatAvailable(historyFmt))
+        {
+            if (TryOpenClipboardWithRetry())
+            {
+                try
+                {
+                    byte[]? flagBytes = ReadFormatBytesUnsafe(historyFmt);
+                    if (IsClipboardHistoryDisallowedPayload(flagBytes))
+                    {
+                        return (true, $"{FormatCanIncludeInClipboardHistory}=0", sourceProcess);
+                    }
+                }
+                finally
+                {
+                    _ = NativeMethods.CloseClipboard();
+                }
+            }
+        }
+
+        // 3. Password manager owner/foreground process denylist.
+        if (IsBlockedPasswordManagerProcess(sourceProcess, additionalBlockedProcesses))
+        {
+            return (true, $"PasswordManagerProcess:{sourceProcess}", sourceProcess);
+        }
+
+        return (false, null, sourceProcess);
+    }
+
+    internal static bool IsClipboardHistoryDisallowedPayload(byte[]? flagBytes)
+    {
+        if (flagBytes is null || flagBytes.Length == 0)
+        {
+            return true;
+        }
+
+        if (flagBytes.Length >= 4)
+        {
+            return BitConverter.ToUInt32(flagBytes, 0) == 0;
+        }
+
+        for (int i = 0; i < flagBytes.Length; i++)
+        {
+            if (flagBytes[i] != 0)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static unsafe string? TryGetClipboardSourceProcessName()
+    {
+        nint hwnd = NativeMethods.GetClipboardOwner();
+        if (hwnd == 0)
+        {
+            hwnd = NativeMethods.GetForegroundWindow();
+        }
+        if (hwnd == 0)
+        {
+            return null;
+        }
+
+        _ = NativeMethods.GetWindowThreadProcessId(hwnd, out uint pid);
+        if (pid == 0)
+        {
+            return null;
+        }
+
+        nint hProcess = NativeMethods.OpenProcess(NativeMethods.PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (hProcess == 0)
+        {
+            return null;
+        }
+
+        try
+        {
+            char* buffer = stackalloc char[1024];
+            uint size = 1024;
+            if (!NativeMethods.QueryFullProcessImageNameW(hProcess, 0, buffer, ref size) || size == 0)
+            {
+                return null;
+            }
+
+            return Path.GetFileName(new string(buffer, 0, (int)size));
+        }
+        finally
+        {
+            _ = NativeMethods.CloseHandle(hProcess);
+        }
+    }
 
     public ClipboardCapturedItem? ReadCurrentItem()
     {

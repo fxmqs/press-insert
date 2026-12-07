@@ -5,6 +5,7 @@ using PressInsert.Core.Contracts;
 using PressInsert.Core.Data;
 using PressInsert.Core.ImportExport;
 using PressInsert.Core.Insertion;
+using PressInsert.Core.Ocr;
 using PressInsert.Core.Parsing;
 using PressInsert.Core.Templates;
 
@@ -16,7 +17,9 @@ public sealed record RecordedOrderedInsert(
     IReadOnlyDictionary<string, string>? TemplateValues,
     string Separator,
     string SentenceEnd,
-    InsertExecutionPlan Plan);
+    InsertExecutionPlan Plan,
+    TriggerMode Mode = TriggerMode.Standard,
+    int CursorBacksteps = 0);
 
 public sealed record RecordedDirectInsert(
     ParsedTriggerExpression Trigger,
@@ -44,6 +47,8 @@ public sealed class TestAppServices : IAppServices
         InsertPlanner = new InsertSequencePlanner(TemplateEngine);
         ArchiveService = new PressInsertArchiveService(Database);
         FindLostFilesService = new FindLostFilesService(Database);
+        OcrIndexStore = new OcrIndexStore(Path.Combine(TempRoot, "pi-ocr-cache.json"));
+        PasteStack = new PasteStackState();
 
         ClipboardEngineSpy = new FakeClipboardEngine();
         ClipboardMonitorSpy = new FakeClipboardMonitorService();
@@ -54,6 +59,7 @@ public sealed class TestAppServices : IAppServices
         SystemTraySpy = new FakeSystemTrayService();
         AutoStartSpy = new FakeAutoStartService();
         DwmHelperSpy = new FakeDwmHelper();
+        OcrServiceSpy = new FakeOcrService();
     }
 
     public string TempRoot { get; }
@@ -66,6 +72,8 @@ public sealed class TestAppServices : IAppServices
     public IInsertSequencePlanner InsertPlanner { get; }
     public IArchiveService ArchiveService { get; }
     public IFindLostFilesService FindLostFilesService { get; }
+    public OcrIndexStore OcrIndexStore { get; }
+    public PasteStackState PasteStack { get; }
 
     public FakeClipboardEngine ClipboardEngineSpy { get; }
     public FakeClipboardMonitorService ClipboardMonitorSpy { get; }
@@ -76,6 +84,7 @@ public sealed class TestAppServices : IAppServices
     public FakeSystemTrayService SystemTraySpy { get; }
     public FakeAutoStartService AutoStartSpy { get; }
     public FakeDwmHelper DwmHelperSpy { get; }
+    public FakeOcrService OcrServiceSpy { get; }
 
     public IClipboardEngine ClipboardEngine => ClipboardEngineSpy;
     public IClipboardMonitorService ClipboardMonitor => ClipboardMonitorSpy;
@@ -86,6 +95,7 @@ public sealed class TestAppServices : IAppServices
     public ISystemTrayService SystemTray => SystemTraySpy;
     public IAutoStartService AutoStart => AutoStartSpy;
     public IDwmHelper DwmHelper => DwmHelperSpy;
+    public IOcrService OcrService => OcrServiceSpy;
     public bool IsProductionWired => true;
 
     public void Dispose()
@@ -150,13 +160,31 @@ public sealed class FakeClipboardEngine : IClipboardEngine
 
 public sealed class FakeClipboardMonitorService : IClipboardMonitorService
 {
+    private ClipboardCaptureStatus? _forcedCaptureStatus;
+
     public bool IsRunning { get; private set; }
+    public ClipboardCaptureStatus CaptureStatus => _forcedCaptureStatus
+        ?? (IsRunning ? ClipboardCaptureStatus.Listening : ClipboardCaptureStatus.Paused);
+    public bool IsPrivacyShieldEnabled { get; set; } = true;
     public int PauseCount { get; private set; }
     public int TotalPauseAcquires { get; private set; }
     public event EventHandler<ClipboardCapturedItem>? ClipboardChanged;
+    public event EventHandler<ClipboardPrivacyBlockedEventArgs>? SensitiveClipboardBlocked;
 
-    public void Start() => IsRunning = true;
-    public void Stop() => IsRunning = false;
+    public void Start()
+    {
+        _forcedCaptureStatus = null;
+        IsRunning = true;
+    }
+
+    public void Stop()
+    {
+        _forcedCaptureStatus = null;
+        IsRunning = false;
+    }
+
+    public void SetCaptureStatusForTest(ClipboardCaptureStatus? status) => _forcedCaptureStatus = status;
+
     public IDisposable PauseMonitoring()
     {
         PauseCount++;
@@ -165,7 +193,31 @@ public sealed class FakeClipboardMonitorService : IClipboardMonitorService
     }
 
     public void RaiseClipboardChanged(ClipboardCapturedItem item) => ClipboardChanged?.Invoke(this, item);
+
+    public void RaiseSensitiveClipboardBlocked(string reason, string? sourceProcess = null) =>
+        SensitiveClipboardBlocked?.Invoke(
+            this,
+            new ClipboardPrivacyBlockedEventArgs(reason, sourceProcess, DateTimeOffset.UtcNow));
+
     public void Dispose() => Stop();
+}
+
+public sealed class FakeOcrService : IOcrService
+{
+    private readonly Dictionary<string, string> _textsByPath = new(StringComparer.OrdinalIgnoreCase);
+
+    public bool IsSupported { get; set; } = true;
+    public int ExtractCallCount { get; private set; }
+
+    public void SetResult(string imagePath, string extractedText) =>
+        _textsByPath[imagePath] = extractedText;
+
+    public Task<string?> ExtractTextAsync(string imagePath, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        ExtractCallCount++;
+        return Task.FromResult(_textsByPath.TryGetValue(imagePath, out var text) ? text : null);
+    }
 }
 
 public sealed class FakeForegroundTracker : IForegroundTracker
@@ -211,11 +263,13 @@ public sealed class SpyKeyboardHookService : IKeyboardHookService
 
     public bool IsInstalled { get; private set; }
     public bool AllowInjectedEvents { get; set; }
+    public IReadOnlyCollection<string> IgnoredProcesses { get; set; } = Array.Empty<string>();
     public int ActiveSuspendCount => Volatile.Read(ref _activeSuspendCount);
     public int TotalSuspendAcquires { get; private set; }
     public int TotalSuspendReleases { get; private set; }
 
     public event EventHandler<DirectTriggerDetectedEventArgs>? DirectTriggerDetected;
+    public event EventHandler<TriggerBufferChangedEventArgs>? TriggerBufferChanged;
 
     public void Start() => IsInstalled = true;
     public void Stop() => IsInstalled = false;
@@ -234,6 +288,9 @@ public sealed class SpyKeyboardHookService : IKeyboardHookService
 
     public void RaiseDirectTrigger(ParsedTriggerExpression expression, nint hwnd) =>
         DirectTriggerDetected?.Invoke(this, new DirectTriggerDetectedEventArgs(expression, hwnd));
+
+    public void RaiseTriggerBufferChanged(string buffer, TriggerMode? prefixMode, nint hwnd) =>
+        TriggerBufferChanged?.Invoke(this, new TriggerBufferChangedEventArgs(buffer, prefixMode, hwnd));
 
     public void Dispose() => Stop();
 }
@@ -256,6 +313,9 @@ public sealed class RecordingPasteExecutor(
 {
     public List<RecordedOrderedInsert> OrderedInserts { get; } = [];
     public List<RecordedDirectInsert> DirectInserts { get; } = [];
+    public IReadOnlyList<TemplateVariableSpec>? LastDirectPromptSpecs { get; private set; }
+    public bool UsedDirectWithSpecsOverload { get; private set; }
+    public Func<InsertResult>? NextOrderedResultOverride { get; set; }
     public TaskCompletionSource<InsertResult>? NextDirectCompletion { get; set; }
 
     public bool SendBackspaces(int count, int maxRetries = 3, int retryDelayMs = 5) => true;
@@ -289,6 +349,47 @@ public sealed class RecordingPasteExecutor(
             }
         }
 
+        return FinalizeDirectInsert(trigger, target, contents, values);
+    }
+
+    public async Task<InsertResult> ExecuteDirectInsertWithSpecsAsync(
+        ParsedTriggerExpression trigger,
+        TargetWindowSnapshot target,
+        Func<IReadOnlyList<TemplateVariableSpec>, TargetWindowSnapshot, Task<IReadOnlyDictionary<string, string>?>> promptTemplateVariableSpecs,
+        CancellationToken cancellationToken = default)
+    {
+        UsedDirectWithSpecsOverload = true;
+        var contents = database.GetContentsByTokens(trigger.Tokens);
+        if (contents.Count != trigger.Tokens.Count)
+        {
+            var notFound = InsertResult.Fail(InsertErrorKind.TokenNotFound, "Token not found", suppressNotification: true);
+            NextDirectCompletion?.TrySetResult(notFound);
+            return notFound;
+        }
+
+        var specs = templateEngine.CollectVariableSpecs(trigger.Tokens, contents);
+        LastDirectPromptSpecs = specs;
+        IReadOnlyDictionary<string, string>? values = null;
+        if (specs.Count > 0)
+        {
+            values = await promptTemplateVariableSpecs(specs, target);
+            if (values is null)
+            {
+                var cancelled = InsertResult.Fail(InsertErrorKind.TemplateCancelled, "Cancelled", suppressNotification: true);
+                NextDirectCompletion?.TrySetResult(cancelled);
+                return cancelled;
+            }
+        }
+
+        return FinalizeDirectInsert(trigger, target, contents, values);
+    }
+
+    private InsertResult FinalizeDirectInsert(
+        ParsedTriggerExpression trigger,
+        TargetWindowSnapshot target,
+        IReadOnlyList<ContentRecord> contents,
+        IReadOnlyDictionary<string, string>? values)
+    {
         var settings = database.LoadSettingsSnapshot();
         var sep = settings.AutoAppendMultiTokenSpace ? settings.MultiTokenSeparator : string.Empty;
         var end = settings.AutoAppendMultiTokenSpace ? settings.MultiTokenSentenceEnd : string.Empty;
@@ -311,17 +412,53 @@ public sealed class RecordingPasteExecutor(
         IReadOnlyDictionary<string, string>? templateValues = null,
         string separator = " ",
         string sentenceEnd = "",
+        CancellationToken cancellationToken = default) =>
+        ExecuteOrderedInsertAsync(
+            orderedContents,
+            target,
+            TriggerMode.Standard,
+            templateValues,
+            separator,
+            sentenceEnd,
+            ocrTextLookup: null,
+            cancellationToken);
+
+    public Task<InsertResult> ExecuteOrderedInsertAsync(
+        IReadOnlyList<ContentRecord> orderedContents,
+        TargetWindowSnapshot target,
+        TriggerMode mode,
+        IReadOnlyDictionary<string, string>? templateValues = null,
+        string separator = " ",
+        string sentenceEnd = "",
+        Func<string, string?>? ocrTextLookup = null,
         CancellationToken cancellationToken = default)
     {
-        var tokens = orderedContents.Select(c => RapidToken.FromId(c.RapidId)).ToList();
-        var parts = planner.BuildPartsFromContents(
-            tokens,
+        var overrideResult = NextOrderedResultOverride?.Invoke();
+        if (overrideResult is not null)
+        {
+            NextOrderedResultOverride = null;
+            return Task.FromResult(overrideResult);
+        }
+
+        var parts = planner.BuildPartsFromOrderedContents(
             orderedContents,
             templateValues ?? new Dictionary<string, string>(),
-            target.IsTerminal);
+            target.IsTerminal,
+            mode,
+            builtInContext: null,
+            ocrTextLookup,
+            out var cursorBacksteps);
         var plan = planner.PlanSequence(parts, separator, sentenceEnd);
 
-        OrderedInserts.Add(new RecordedOrderedInsert(orderedContents, target, templateValues, separator, sentenceEnd, plan));
+        OrderedInserts.Add(new RecordedOrderedInsert(
+            orderedContents,
+            target,
+            templateValues,
+            separator,
+            sentenceEnd,
+            plan,
+            mode,
+            cursorBacksteps));
         return Task.FromResult(InsertResult.Ok());
     }
 }

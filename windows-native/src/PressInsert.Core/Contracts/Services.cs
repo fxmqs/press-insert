@@ -72,6 +72,33 @@ public interface IRapidExpressionParser
         string buffer,
         char ch,
         int maxUtf8Bytes = PressInsertConstants.MaxTriggerBufferBytes);
+
+    bool TryExtractActiveTriggerPrefix(string buffer, out TriggerMode prefixMode, out string queryText)
+    {
+        prefixMode = TriggerMode.Standard;
+        queryText = string.Empty;
+        return false;
+    }
+
+    OrderedInsertPlanValidation ValidateExpression(
+        string expression,
+        IReadOnlyList<ContentRecord> contents,
+        TriggerMode defaultMode = TriggerMode.Standard)
+    {
+        var tokens = ParseExpression(expression);
+        if (tokens is null || tokens.Count == 0)
+        {
+            return new OrderedInsertPlanValidation(
+                false,
+                defaultMode,
+                [],
+                [],
+                ["Invalid expression syntax"],
+                []);
+        }
+
+        return new OrderedInsertPlanValidation(true, defaultMode, tokens, [], [], []);
+    }
 }
 
 /// <summary>
@@ -91,6 +118,41 @@ public interface ITemplateEngine
         IReadOnlyDictionary<string, string> values,
         out string rendered,
         out IReadOnlyList<string> missingVariables);
+
+    IReadOnlyList<TemplateVariableSpec> ExtractVariableSpecs(string text) =>
+        ExtractVariables(text)
+            .Select(name => new TemplateVariableSpec(name, null, []))
+            .ToList();
+
+    IReadOnlyList<TemplateVariableSpec> CollectVariableSpecs(
+        IReadOnlyList<RapidToken> tokens,
+        IReadOnlyList<ContentRecord> contents) =>
+        CollectVariables(tokens, contents)
+            .Select(name => new TemplateVariableSpec(name, null, []))
+            .ToList();
+
+    TemplateRenderOutput RenderWithOutput(
+        string text,
+        IReadOnlyDictionary<string, string> values,
+        TemplateBuiltInContext? context = null) =>
+        new(RenderText(text, values), 0);
+
+    bool TryRenderWithOutput(
+        string text,
+        IReadOnlyDictionary<string, string> values,
+        TemplateBuiltInContext? context,
+        out TemplateRenderOutput output,
+        out IReadOnlyList<string> missingVariables)
+    {
+        if (TryRenderText(text, values, out var rendered, out missingVariables))
+        {
+            output = new TemplateRenderOutput(rendered, 0);
+            return true;
+        }
+
+        output = new TemplateRenderOutput(string.Empty, 0);
+        return false;
+    }
 }
 
 /// <summary>
@@ -111,6 +173,40 @@ public interface IInsertSequencePlanner
         Func<string, bool>? fileExistsCheck = null);
 
     string JoinTextParts(IReadOnlyList<string> textParts, string separator = " ", string sentenceEnd = "");
+
+    IReadOnlyList<InsertPart> BuildPartsFromContents(
+        IReadOnlyList<RapidToken> tokens,
+        IReadOnlyList<ContentRecord> contents,
+        IReadOnlyDictionary<string, string> templateValues,
+        bool targetIsTerminal,
+        TriggerMode mode,
+        TemplateBuiltInContext? builtInContext,
+        Func<string, string?>? ocrTextLookup,
+        out int cursorBacksteps)
+    {
+        cursorBacksteps = 0;
+        return BuildPartsFromContents(tokens, contents, templateValues, targetIsTerminal);
+    }
+
+    IReadOnlyList<InsertPart> BuildPartsFromOrderedContents(
+        IReadOnlyList<ContentRecord> orderedContents,
+        IReadOnlyDictionary<string, string> templateValues,
+        bool targetIsTerminal,
+        TriggerMode mode,
+        TemplateBuiltInContext? builtInContext,
+        Func<string, string?>? ocrTextLookup,
+        out int cursorBacksteps)
+    {
+        cursorBacksteps = 0;
+        var tokens = orderedContents.Select(c => RapidToken.FromId(c.RapidId)).ToList();
+        return BuildPartsFromContents(tokens, orderedContents, templateValues, targetIsTerminal);
+    }
+
+    OrderedInsertPlanValidation ValidateAndResolveExpression(
+        string expression,
+        IReadOnlyList<ContentRecord> contents,
+        TriggerMode defaultMode = TriggerMode.Standard) =>
+        new(false, defaultMode, [], [], ["Not implemented"], []);
 }
 
 /// <summary>
@@ -166,11 +262,23 @@ public interface IClipboardEngine
 public interface IClipboardMonitorService : IDisposable
 {
     bool IsRunning { get; }
+    ClipboardCaptureStatus CaptureStatus => IsRunning ? ClipboardCaptureStatus.Listening : ClipboardCaptureStatus.Paused;
+    bool IsPrivacyShieldEnabled { get => true; set { } }
     event EventHandler<ClipboardCapturedItem>? ClipboardChanged;
+    event EventHandler<ClipboardPrivacyBlockedEventArgs>? SensitiveClipboardBlocked { add { } remove { } }
 
     void Start();
     void Stop();
     IDisposable PauseMonitoring();
+}
+
+/// <summary>
+/// Offline image OCR text extraction service (implemented via Windows native WinRT OCR).
+/// </summary>
+public interface IOcrService
+{
+    bool IsSupported => true;
+    Task<string?> ExtractTextAsync(string imagePath, CancellationToken ct = default);
 }
 
 /// <summary>
@@ -200,7 +308,9 @@ public interface IKeyboardHookService : IDisposable
 {
     bool IsInstalled { get; }
     bool AllowInjectedEvents { get; set; }
+    IReadOnlyCollection<string> IgnoredProcesses { get => Array.Empty<string>(); set { } }
     event EventHandler<DirectTriggerDetectedEventArgs>? DirectTriggerDetected;
+    event EventHandler<TriggerBufferChangedEventArgs>? TriggerBufferChanged { add { } remove { } }
 
     void Start();
     void Stop();
@@ -226,6 +336,7 @@ public interface IGlobalHotkeyService : IDisposable
 public interface IPasteExecutor
 {
     bool SendBackspaces(int count, int maxRetries = 3, int retryDelayMs = 5);
+    bool SendLeftArrows(int count) => false;
     bool SendPaste(bool useCtrlShiftV);
     bool SendAltTab();
 
@@ -235,6 +346,19 @@ public interface IPasteExecutor
         Func<IReadOnlyList<string>, TargetWindowSnapshot, Task<IReadOnlyDictionary<string, string>?>> promptTemplateVariables,
         CancellationToken cancellationToken = default);
 
+    Task<InsertResult> ExecuteDirectInsertWithSpecsAsync(
+        ParsedTriggerExpression trigger,
+        TargetWindowSnapshot target,
+        Func<IReadOnlyList<TemplateVariableSpec>, TargetWindowSnapshot, Task<IReadOnlyDictionary<string, string>?>> promptTemplateVariableSpecs,
+        CancellationToken cancellationToken = default) =>
+        ExecuteDirectInsertAsync(
+            trigger,
+            target,
+            (variableNames, snapshot) => promptTemplateVariableSpecs(
+                variableNames.Select(name => new TemplateVariableSpec(name, null, [])).ToList(),
+                snapshot),
+            cancellationToken);
+
     Task<InsertResult> ExecuteOrderedInsertAsync(
         IReadOnlyList<ContentRecord> orderedContents,
         TargetWindowSnapshot target,
@@ -242,6 +366,17 @@ public interface IPasteExecutor
         string separator = " ",
         string sentenceEnd = "",
         CancellationToken cancellationToken = default);
+
+    Task<InsertResult> ExecuteOrderedInsertAsync(
+        IReadOnlyList<ContentRecord> orderedContents,
+        TargetWindowSnapshot target,
+        TriggerMode mode,
+        IReadOnlyDictionary<string, string>? templateValues = null,
+        string separator = " ",
+        string sentenceEnd = "",
+        Func<string, string?>? ocrTextLookup = null,
+        CancellationToken cancellationToken = default) =>
+        ExecuteOrderedInsertAsync(orderedContents, target, templateValues, separator, sentenceEnd, cancellationToken);
 }
 
 /// <summary>

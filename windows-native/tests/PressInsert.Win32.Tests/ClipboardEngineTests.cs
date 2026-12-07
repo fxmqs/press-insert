@@ -267,6 +267,181 @@ public sealed class ClipboardEngineTests
         monitor.Stop();
     }
 
+    [Fact]
+    public void PrivacyShield_DetectsExcludeMonitorViewerIgnoreAndHistoryZeroFormats()
+    {
+        using var engine = new ClipboardEngine();
+        using IClipboardSnapshot initialHostClipboard = engine.CaptureSnapshot();
+        try
+        {
+            uint excludeFmt = ClipboardEngine.RegisterFormat(ClipboardEngine.FormatExcludeFromMonitorProcessing);
+            uint historyFmt = ClipboardEngine.RegisterFormat(ClipboardEngine.FormatCanIncludeInClipboardHistory);
+            uint viewerIgnoreFmt = ClipboardEngine.RegisterFormat(ClipboardEngine.FormatClipboardViewerIgnore);
+            byte[] secretText = Encoding.Unicode.GetBytes("top-secret-password\0");
+
+            // 1. ExcludeClipboardContentFromMonitorProcessing -> blocked
+            Assert.True(engine.SetRawFormats(new Dictionary<uint, byte[]>
+            {
+                [NativeMethods.CF_UNICODETEXT] = secretText,
+                [excludeFmt] = [0, 0, 0, 0],
+            }));
+            Assert.True(engine.TryInspectSensitiveClipboard(out string? reason1, out _));
+            Assert.Equal(ClipboardEngine.FormatExcludeFromMonitorProcessing, reason1);
+
+            // 2. Clipboard Viewer Ignore -> blocked
+            Assert.True(engine.SetRawFormats(new Dictionary<uint, byte[]>
+            {
+                [NativeMethods.CF_UNICODETEXT] = secretText,
+                [viewerIgnoreFmt] = [1, 0, 0, 0],
+            }));
+            Assert.True(engine.TryInspectSensitiveClipboard(out string? reason2, out _));
+            Assert.Equal(ClipboardEngine.FormatClipboardViewerIgnore, reason2);
+
+            // 3. CanIncludeInClipboardHistory == 0 -> blocked
+            Assert.True(engine.SetRawFormats(new Dictionary<uint, byte[]>
+            {
+                [NativeMethods.CF_UNICODETEXT] = secretText,
+                [historyFmt] = [0, 0, 0, 0],
+            }));
+            Assert.True(engine.TryInspectSensitiveClipboard(out string? reason3, out _));
+            Assert.Equal($"{ClipboardEngine.FormatCanIncludeInClipboardHistory}=0", reason3);
+
+            // 4. CanIncludeInClipboardHistory == 1 -> allowed
+            Assert.True(engine.SetRawFormats(new Dictionary<uint, byte[]>
+            {
+                [NativeMethods.CF_UNICODETEXT] = secretText,
+                [historyFmt] = [1, 0, 0, 0],
+            }));
+            Assert.False(engine.TryInspectSensitiveClipboard(out string? reason4, out _));
+            Assert.Null(reason4);
+        }
+        finally
+        {
+            engine.RestoreSnapshot(initialHostClipboard);
+        }
+    }
+
+    [Fact]
+    public void PrivacyShield_RecognizesBuiltInAndCustomPasswordManagerProcesses()
+    {
+        foreach (string proc in new[]
+        {
+            "1Password.exe", "1password", "Bitwarden.exe", "KeePass.exe",
+            "KeePassXC.exe", "Enpass.exe", "Dashlane.exe", "LastPass.exe",
+            @"C:\Program Files\KeePassXC\KeePassXC.exe",
+        })
+        {
+            Assert.True(ClipboardEngine.IsBlockedPasswordManagerProcess(proc), $"Expected '{proc}' to be blocked.");
+        }
+
+        Assert.False(ClipboardEngine.IsBlockedPasswordManagerProcess("notepad.exe"));
+        Assert.False(ClipboardEngine.IsBlockedPasswordManagerProcess(null));
+        Assert.True(ClipboardEngine.IsBlockedPasswordManagerProcess("CustomVault.exe", ["customvault"]));
+    }
+
+    [Fact]
+    public async Task ClipboardMonitor_PrivacyShieldInterceptsWithoutReadingPlaintextAndPausedNeverFakesBlocks()
+    {
+        var fakeEngine = new CountingFakeClipboardEngine();
+        using var monitor = new ClipboardMonitorService(fakeEngine);
+
+        // Initial state before Start() must be Unknown (K8).
+        Assert.Equal(ClipboardCaptureStatus.Unknown, monitor.CaptureStatus);
+
+        var blockedEvents = new List<ClipboardPrivacyBlockedEventArgs>();
+        var capturedEvents = new List<ClipboardCapturedItem>();
+        using var blockedSignal = new ManualResetEventSlim(false);
+        using var capturedSignal = new ManualResetEventSlim(false);
+
+        monitor.SensitiveClipboardBlocked += (_, args) =>
+        {
+            lock (blockedEvents) { blockedEvents.Add(args); }
+            blockedSignal.Set();
+        };
+        monitor.ClipboardChanged += (_, item) =>
+        {
+            lock (capturedEvents) { capturedEvents.Add(item); }
+            capturedSignal.Set();
+        };
+
+        bool simulateSensitive = true;
+        monitor.PrivacyCheckOverrideForTesting = () => simulateSensitive
+            ? (true, ClipboardEngine.FormatExcludeFromMonitorProcessing, "1Password.exe")
+            : (false, null, null);
+
+        monitor.Start();
+        Assert.Equal(ClipboardCaptureStatus.Listening, monitor.CaptureStatus);
+
+        // 1. Listening + sensitive clipboard -> emit SensitiveClipboardBlocked and NEVER call ReadCurrentItem().
+        fakeEngine.BumpSequence();
+        Assert.True(blockedSignal.Wait(TimeSpan.FromSeconds(3)), "Expected SensitiveClipboardBlocked event while Listening.");
+        Assert.Equal(0, fakeEngine.ReadCount);
+        Assert.Empty(capturedEvents);
+        lock (blockedEvents)
+        {
+            Assert.Single(blockedEvents);
+            Assert.Equal(ClipboardEngine.FormatExcludeFromMonitorProcessing, blockedEvents[0].Reason);
+            Assert.Equal("1Password.exe", blockedEvents[0].SourceProcess);
+        }
+
+        // 2. K8 strict decoupling: while Paused via RAII guard, sensitive clipboard changes must NEVER fabricate blocks.
+        using (monitor.PauseMonitoring())
+        {
+            Assert.Equal(ClipboardCaptureStatus.Paused, monitor.CaptureStatus);
+            fakeEngine.BumpSequence();
+            await Task.Delay(350);
+            lock (blockedEvents)
+            {
+                Assert.Single(blockedEvents);
+            }
+            Assert.Equal(0, fakeEngine.ReadCount);
+        }
+
+        Assert.Equal(ClipboardCaptureStatus.Listening, monitor.CaptureStatus);
+
+        // 3. Disabling privacy shield allows normal capture on subsequent change.
+        monitor.IsPrivacyShieldEnabled = false;
+        fakeEngine.BumpSequence();
+        Assert.True(capturedSignal.Wait(TimeSpan.FromSeconds(3)), "Expected normal capture when PrivacyShield disabled.");
+        Assert.Equal(1, fakeEngine.ReadCount);
+        Assert.Single(capturedEvents);
+
+        // 4. Stopped -> CaptureStatus == Paused, and further clipboard bumps emit zero blocks.
+        monitor.IsPrivacyShieldEnabled = true;
+        monitor.Stop();
+        Assert.Equal(ClipboardCaptureStatus.Paused, monitor.CaptureStatus);
+        fakeEngine.BumpSequence();
+        await Task.Delay(300);
+        lock (blockedEvents)
+        {
+            Assert.Single(blockedEvents);
+        }
+    }
+
+    private sealed class CountingFakeClipboardEngine : IClipboardEngine
+    {
+        private int _sequence = 10;
+        private int _readCount;
+        public int ReadCount => Volatile.Read(ref _readCount);
+
+        public void BumpSequence() => Interlocked.Increment(ref _sequence);
+
+        public ClipboardCapturedItem? ReadCurrentItem()
+        {
+            int n = Interlocked.Increment(ref _readCount);
+            return new ClipboardCapturedItem(ClipboardCapturedKind.Text, TextValue: $"plain-{n}");
+        }
+
+        public uint GetSequenceNumber() => (uint)Volatile.Read(ref _sequence);
+        public IClipboardSnapshot CaptureSnapshot() => throw new NotSupportedException();
+        public void RestoreSnapshot(IClipboardSnapshot snapshot) => throw new NotSupportedException();
+        public bool SetText(string text) => true;
+        public string? GetText() => null;
+        public bool SetFileList(IReadOnlyList<string> filePaths) => true;
+        public bool IsTextReady(string expectedText) => true;
+        public bool IsFileListReady() => true;
+    }
+
     private sealed class BlockingReadClipboardEngine : IClipboardEngine
     {
         private int _sequence = 1;

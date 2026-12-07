@@ -1,10 +1,12 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using PressInsert.App.Infrastructure;
 using PressInsert.App.Services;
 using PressInsert.Core.Contracts;
+using PressInsert.Core.Media;
 
 namespace PressInsert.App.ViewModels;
 
@@ -32,7 +34,11 @@ public sealed class CardTagChip : ObservableObject
 public sealed class ContentCardViewModel : ObservableObject
 {
     private bool _isSelected;
+    private bool _isFocusedCard;
+    private bool _isCardPrimaryCta;
+    private bool _isChordResonant;
     private int _selectionOrder;
+    private string _chordOrderLabel = string.Empty;
     private bool _isFirstStarred;
     private bool _isFirstUnstarred;
     private bool _isSwapSource;
@@ -45,6 +51,8 @@ public sealed class ContentCardViewModel : ObservableObject
     private bool _isEditingRapidAlias;
     private string _editingRapidAliasText;
     private string _directTriggerTooltip = string.Empty;
+    private string _ocrSnippetText = string.Empty;
+    private bool _isOcrSearchHit;
     private BitmapSource? _thumbnail;
 
     public ContentCardViewModel(
@@ -53,13 +61,18 @@ public sealed class ContentCardViewModel : ObservableObject
         IReadOnlyList<string> templateVariables,
         ThumbnailLoader thumbnailLoader,
         string? activeTagFilter = null,
-        Func<string, string>? tagTooltipFormatter = null)
+        Func<string, string>? tagTooltipFormatter = null,
+        string? cachedOcrText = null,
+        bool isOcrSearchHit = false)
     {
         Record = record;
         LibraryName = libraryName;
         TemplateVariables = templateVariables;
         _editingRapidIdText = record.RapidId.ToString();
         _editingRapidAliasText = record.RapidAlias ?? string.Empty;
+        _ocrSnippetText = NormalizeSingleLineOcr(cachedOcrText);
+        _isOcrSearchHit = isOcrSearchHit;
+
         TagChips = record.Tags
             .Select(tag => new CardTagChip(
                 tag,
@@ -71,6 +84,9 @@ public sealed class ContentCardViewModel : ObservableObject
         FileSubtype = record.ContentType == ContentType.File
             ? ThumbnailLoader.ClassifyFileSubtype(record.FilePath)
             : FileSubtype.Generic;
+
+        ColorSwatch = DetectColorSwatchVisual(record);
+        FileExtensionBadge = ComputeFileExtensionBadge(record, FileSubtype);
 
         ComputeFileMetadata();
         ComputePreviewText();
@@ -84,9 +100,16 @@ public sealed class ContentCardViewModel : ObservableObject
     public string? LibraryName { get; }
     public ContentType ContentType => Record.ContentType;
     public bool IsUrl => Record.ContentType == ContentType.Url;
+    public bool IsFile => Record.ContentType == ContentType.File;
+    public bool IsImageFile => Record.ContentType == ContentType.File && FileSubtype == FileSubtype.Image;
+    public bool IsNonImageFile => Record.ContentType == ContentType.File && FileSubtype != FileSubtype.Image;
     public bool IsMediaFile => Record.ContentType == ContentType.File &&
                                FileSubtype is FileSubtype.Image or FileSubtype.Video or FileSubtype.Audio;
     public FileSubtype FileSubtype { get; }
+    public string FileExtensionBadge { get; }
+    public ColorSwatchVisual? ColorSwatch { get; }
+    public bool HasColorSwatch => ColorSwatch is not null;
+    public bool IsStandardTextBody => !HasColorSwatch && !IsFile;
     public bool IsStarred => Record.IsStarred;
     public string? RapidAlias => Record.RapidAlias;
     public bool HasRapidAlias => !string.IsNullOrWhiteSpace(Record.RapidAlias);
@@ -105,6 +128,8 @@ public sealed class ContentCardViewModel : ObservableObject
     public ICommand? BeginEditRapidAliasCommand { get; set; }
     public ICommand? CommitEditRapidAliasCommand { get; set; }
     public ICommand? CancelEditRapidAliasCommand { get; set; }
+    public ICommand? AddToChordCommand { get; set; }
+    public ICommand? QuickLookCommand { get; set; }
 
     public string? NoteText => Record.NoteText;
     public bool HasNote => !string.IsNullOrWhiteSpace(Record.NoteText);
@@ -121,8 +146,31 @@ public sealed class ContentCardViewModel : ObservableObject
     public bool IsFileMissing { get; private set; }
     public string FileSizeDisplay { get; private set; } = string.Empty;
 
+    public string OcrSnippetText
+    {
+        get => _ocrSnippetText;
+        set
+        {
+            var normalized = NormalizeSingleLineOcr(value);
+            if (SetProperty(ref _ocrSnippetText, normalized))
+            {
+                OnPropertyChanged(nameof(HasOcrText));
+            }
+        }
+    }
+
+    public bool HasOcrText => !string.IsNullOrWhiteSpace(_ocrSnippetText);
+
+    public bool IsOcrSearchHit
+    {
+        get => _isOcrSearchHit;
+        set => SetProperty(ref _isOcrSearchHit, value);
+    }
+
     public string TypeBadgeLabel => ContentType switch
     {
+        ContentType.Text when HasColorSwatch => "CLR",
+        ContentType.Text when HasTemplateVariables => "TPL",
         ContentType.Text => "TXT",
         ContentType.Url => "URL",
         ContentType.File => FileSubtype switch
@@ -130,13 +178,15 @@ public sealed class ContentCardViewModel : ObservableObject
             FileSubtype.Image => "IMG",
             FileSubtype.Video => "VID",
             FileSubtype.Audio => "AUD",
-            _ => "FILE",
+            _ => FileExtensionBadge,
         },
         _ => "TXT",
     };
 
     public string TypeIconGlyph => ContentType switch
     {
+        ContentType.Text when HasColorSwatch => "\uE790", // Color
+        ContentType.Text when HasTemplateVariables => "\uE943", // Code / Template
         ContentType.Text => "\uE8C4", // Document/Text
         ContentType.Url => "\uE774",  // Globe
         ContentType.File => FileSubtype switch
@@ -158,8 +208,42 @@ public sealed class ContentCardViewModel : ObservableObject
             {
                 OnPropertyChanged(nameof(HasSelectionOrder));
                 OnPropertyChanged(nameof(SelectionOrderStatus));
+                OnPropertyChanged(nameof(IsFocalCardActive));
             }
         }
+    }
+
+    public bool IsFocusedCard
+    {
+        get => _isFocusedCard;
+        set
+        {
+            if (SetProperty(ref _isFocusedCard, value))
+            {
+                OnPropertyChanged(nameof(IsFocalCardActive));
+            }
+        }
+    }
+
+    /// <summary>
+    /// True when this card is the active optical focal plane card (elevated surface + 4-corner reticle + action bar).
+    /// </summary>
+    public bool IsFocalCardActive => _isFocusedCard || _isSelected;
+
+    /// <summary>
+    /// K1 Single Primary CTA Arbitration: true ONLY when this card is the active focal card AND
+    /// neither ChordAssemblyRail nor an Armed Paste Stack currently owns the window's primary CTA.
+    /// </summary>
+    public bool IsCardPrimaryCta
+    {
+        get => _isCardPrimaryCta;
+        set => SetProperty(ref _isCardPrimaryCta, value);
+    }
+
+    public bool IsChordResonant
+    {
+        get => _isChordResonant;
+        set => SetProperty(ref _isChordResonant, value);
     }
 
     public int SelectionOrder
@@ -172,13 +256,35 @@ public sealed class ContentCardViewModel : ObservableObject
                 OnPropertyChanged(nameof(SelectionOrderLabel));
                 OnPropertyChanged(nameof(HasSelectionOrder));
                 OnPropertyChanged(nameof(SelectionOrderStatus));
+                OnPropertyChanged(nameof(EffectiveOrderBadgeText));
+                OnPropertyChanged(nameof(HasEffectiveOrderBadge));
             }
         }
     }
 
+    public string ChordOrderLabel
+    {
+        get => _chordOrderLabel;
+        set
+        {
+            if (SetProperty(ref _chordOrderLabel, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(HasChordOrder));
+                OnPropertyChanged(nameof(EffectiveOrderBadgeText));
+                OnPropertyChanged(nameof(HasEffectiveOrderBadge));
+            }
+        }
+    }
+
+    public bool HasChordOrder => !string.IsNullOrEmpty(_chordOrderLabel);
+
     public bool HasSelectionOrder => IsSelected && SelectionOrder > 0;
 
     public string SelectionOrderLabel => $"#{SelectionOrder}";
+
+    public bool HasEffectiveOrderBadge => HasChordOrder || HasSelectionOrder;
+
+    public string EffectiveOrderBadgeText => HasChordOrder ? _chordOrderLabel : SelectionOrderLabel;
 
     /// <summary>
     /// Exposed via UIA <c>AutomationProperties.ItemStatus</c> so E2E harnesses can verify exact selection order.
@@ -288,6 +394,55 @@ public sealed class ContentCardViewModel : ObservableObject
 
     public bool HasThumbnail => _thumbnail is not null;
 
+    public static ColorSwatchVisual? DetectColorSwatchVisual(ContentRecord record)
+    {
+        if (record.ContentType != ContentType.Text || string.IsNullOrWhiteSpace(record.TextValue))
+        {
+            return null;
+        }
+
+        if (!ColorSwatchDetector.TryDetect(record.TextValue, out var sw))
+        {
+            return null;
+        }
+
+        var brush = new SolidColorBrush(Color.FromArgb(sw.A, sw.R, sw.G, sw.B));
+        brush.Freeze();
+        var spec = sw.A == 255
+            ? $"rgb({sw.R}, {sw.G}, {sw.B})"
+            : $"rgba({sw.R}, {sw.G}, {sw.B}, {sw.A / 255.0:0.##})";
+        return new ColorSwatchVisual(sw.NormalizedHex, spec, brush);
+    }
+
+    private static string ComputeFileExtensionBadge(ContentRecord record, FileSubtype subtype)
+    {
+        if (record.ContentType != ContentType.File || string.IsNullOrWhiteSpace(record.FilePath))
+        {
+            return "FILE";
+        }
+
+        var ext = Path.GetExtension(record.FilePath).TrimStart('.').ToUpperInvariant();
+        if (!string.IsNullOrEmpty(ext) && ext.Length <= 4)
+        {
+            return ext;
+        }
+
+        return subtype switch
+        {
+            FileSubtype.Image => "IMG",
+            FileSubtype.Video => "VID",
+            FileSubtype.Audio => "AUD",
+            _ => "FILE",
+        };
+    }
+
+    private static string NormalizeSingleLineOcr(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+        var collapsed = string.Join(" ", raw.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        return collapsed.Length > 140 ? collapsed[..140] + "…" : collapsed;
+    }
+
     private void ComputeFileMetadata()
     {
         if (ContentType != ContentType.File)
@@ -325,7 +480,7 @@ public sealed class ContentCardViewModel : ObservableObject
             case ContentType.Text:
                 var rawText = Record.TextValue ?? string.Empty;
                 PrimaryPreviewText = rawText.Length > 360 ? rawText[..360] + "…" : rawText;
-                SecondaryMetaText = string.Empty;
+                SecondaryMetaText = HasColorSwatch ? ColorSwatch!.DetailSpec : string.Empty;
                 FullTooltipText = rawText;
                 break;
 
@@ -359,7 +514,7 @@ public sealed class ContentCardViewModel : ObservableObject
 
         if (string.IsNullOrWhiteSpace(candidatePath)) return;
 
-        var img = await loader.LoadThumbnailAsync(candidatePath, decodePixelWidth: 160);
+        var img = await loader.LoadThumbnailAsync(candidatePath, decodePixelWidth: 192);
         if (img is null) return;
 
         var dispatcher = Application.Current?.Dispatcher;

@@ -15,6 +15,7 @@ internal static unsafe class NativeMethods
     public const uint WM_SYSKEYDOWN = 0x0104;
     public const uint WM_SYSKEYUP = 0x0105;
     public const uint WM_COMMAND = 0x0111;
+    public const uint WM_TIMER = 0x0113;
     public const uint WM_LBUTTONUP = 0x0202;
     public const uint WM_LBUTTONDBLCLK = 0x0203;
     public const uint WM_RBUTTONUP = 0x0205;
@@ -65,7 +66,9 @@ internal static unsafe class NativeMethods
     public const ushort VK_CONTROL = 0x11;
     public const ushort VK_MENU = 0x12;
     public const ushort VK_CAPITAL = 0x14;
+    public const ushort VK_ESCAPE = 0x1B;
     public const ushort VK_SPACE = 0x20;
+    public const ushort VK_LEFT = 0x25;
     public const ushort VK_INSERT = 0x2D;
     public const ushort VK_I = 0x49;
     public const ushort VK_V = 0x56;
@@ -84,6 +87,7 @@ internal static unsafe class NativeMethods
     public const ushort VK_RMENU = 0xA5;
 
     public const uint INPUT_KEYBOARD = 1;
+    public const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
     public const uint KEYEVENTF_KEYUP = 0x0002;
 
     // -----------------------------------------------------------------------
@@ -411,6 +415,13 @@ internal static unsafe class NativeMethods
     public static extern uint RegisterWindowMessageW(string lpString);
 
     [DllImport("user32.dll", SetLastError = true)]
+    public static extern nuint SetTimer(nint hWnd, nuint nIDEvent, uint uElapse, nint lpTimerFunc);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool KillTimer(nint hWnd, nuint uIDEvent);
+
+    [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool RegisterHotKey(nint hWnd, int id, uint fsModifiers, uint vk);
 
@@ -615,6 +626,9 @@ internal static unsafe class NativeMethods
 
     [DllImport("user32.dll")]
     public static extern uint GetClipboardSequenceNumber();
+
+    [DllImport("user32.dll")]
+    public static extern nint GetClipboardOwner();
 
     // Icons & menus
     [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]

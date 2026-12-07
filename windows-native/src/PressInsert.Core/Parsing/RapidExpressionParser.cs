@@ -1,15 +1,104 @@
 using System.Text;
 using PressInsert.Core.Contracts;
+using PressInsert.Core.Templates;
 
 namespace PressInsert.Core.Parsing;
 
 /// <summary>
 /// Upstream-compatible parser for Direct Insert trigger buffers (<c>*-</c>, <c>--</c>, <c>=-</c>)
-/// and Rapid ID / Rapid Alias expressions joined by <c>+</c> or <c>,</c>.
+/// and Rapid ID / Rapid Alias expressions joined by <c>+</c> or <c>,</c>, extended with strict
+/// validation (no silent skipping of empty segments or unknown aliases) and live prefix extraction.
 /// </summary>
 public sealed class RapidExpressionParser : IRapidExpressionParser
 {
     private static readonly char[] TokenSeparators = ['+', ','];
+
+    public static TriggerMode ParseTriggerMode(string? prefix) =>
+        prefix switch
+        {
+            "*-" => TriggerMode.Multimodal,
+            "=-" => TriggerMode.PlainText,
+            _ => TriggerMode.Standard,
+        };
+
+    public static string ToTriggerPrefix(TriggerMode mode) =>
+        mode switch
+        {
+            TriggerMode.Multimodal => "*-",
+            TriggerMode.PlainText => "=-",
+            _ => "--",
+        };
+
+    public static bool TryExtractPrefixFromExpression(
+        string? rawExpression,
+        out TriggerMode mode,
+        out string body)
+    {
+        body = string.Empty;
+        mode = TriggerMode.Standard;
+        if (string.IsNullOrWhiteSpace(rawExpression))
+        {
+            return false;
+        }
+
+        var trimmed = rawExpression.Trim();
+        foreach (var prefix in PressInsertConstants.TriggerPrefixes)
+        {
+            if (trimmed.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                mode = ParseTriggerMode(prefix);
+                body = trimmed[prefix.Length..];
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Detects an active, in-progress trigger prefix (<c>*-</c>, <c>--</c>, or <c>=-</c>) inside a live
+    /// keyboard buffer so UI overlays (such as the caret-anchored autocomplete popup) can render
+    /// live suggestions even while the user has typed only <c>--</c> or <c>--fb</c>.
+    /// </summary>
+    public bool TryExtractActiveTriggerPrefix(string buffer, out TriggerMode prefixMode, out string queryText)
+    {
+        prefixMode = TriggerMode.Standard;
+        queryText = string.Empty;
+
+        if (string.IsNullOrEmpty(buffer))
+        {
+            return false;
+        }
+
+        string? bestPrefix = null;
+        var bestIndex = -1;
+
+        foreach (var prefix in PressInsertConstants.TriggerPrefixes)
+        {
+            var idx = buffer.LastIndexOf(prefix, StringComparison.Ordinal);
+            if (idx > bestIndex)
+            {
+                bestIndex = idx;
+                bestPrefix = prefix;
+            }
+        }
+
+        if (bestIndex < 0 || bestPrefix is null)
+        {
+            return false;
+        }
+
+        var tail = buffer[(bestIndex + bestPrefix.Length)..];
+        // Whitespace terminates an inline autocomplete query in external editors.
+        if (tail.Any(char.IsWhiteSpace))
+        {
+            return false;
+        }
+
+        prefixMode = ParseTriggerMode(bestPrefix);
+        queryText = tail;
+        return true;
+    }
 
     public ParsedTriggerExpression? ExtractDirectTrigger(string buffer)
     {
@@ -91,6 +180,104 @@ public sealed class RapidExpressionParser : IRapidExpressionParser
         }
 
         return tokens;
+    }
+
+    /// <summary>
+    /// Strictly validates a chord/direct expression (with or without leading <c>*-</c>/<c>--</c>/<c>=-</c> prefix)
+    /// against <paramref name="contents"/>. Never silently skips empty segments (<c>--a++b</c>, <c>--+a</c>,
+    /// <c>--a+</c>), invalid tokens, or unknown aliases/IDs, while preserving duplicate order (<c>--a+a</c>).
+    /// </summary>
+    public OrderedInsertPlanValidation ValidateExpression(
+        string expression,
+        IReadOnlyList<ContentRecord> contents,
+        TriggerMode defaultMode = TriggerMode.Standard)
+    {
+        ArgumentNullException.ThrowIfNull(contents);
+
+        var syntaxErrors = new List<string>();
+        var unknownAliases = new List<string>();
+        var tokens = new List<RapidToken>();
+        var resolvedContents = new List<ContentRecord>();
+
+        var mode = defaultMode;
+        var raw = (expression ?? string.Empty).Trim();
+        var body = raw;
+        if (TryExtractPrefixFromExpression(raw, out var parsedMode, out var parsedBody))
+        {
+            mode = parsedMode;
+            body = parsedBody;
+        }
+
+        if (string.IsNullOrWhiteSpace(body))
+        {
+            syntaxErrors.Add("Expression is missing asset alias or ID.");
+            return new OrderedInsertPlanValidation(false, mode, tokens, resolvedContents, syntaxErrors, unknownAliases);
+        }
+
+        var trimmedBody = body.Trim();
+        var hasTrailingSeparator = trimmedBody.Length > 0 && TokenSeparators.Contains(trimmedBody[^1]);
+        var rawSegments = trimmedBody.Split(TokenSeparators);
+
+        for (var i = 0; i < rawSegments.Length; i++)
+        {
+            var segment = rawSegments[i].Trim();
+            if (segment.Length == 0)
+            {
+                if (i == rawSegments.Length - 1 && hasTrailingSeparator)
+                {
+                    syntaxErrors.Add("Trailing '+' or ',' connector is missing an alias or ID.");
+                }
+                else
+                {
+                    syntaxErrors.Add($"Empty segment at position {i + 1} (leading or consecutive '+'/' ,').");
+                }
+
+                continue;
+            }
+
+            RapidToken? parsedToken = null;
+            if (IsAllAsciiDigits(segment))
+            {
+                if (!long.TryParse(segment, out var id) || id <= 0 || id > PressInsertConstants.MaxRapidId)
+                {
+                    syntaxErrors.Add($"Invalid Rapid ID '{segment}'.");
+                    continue;
+                }
+
+                parsedToken = RapidToken.FromId(id);
+            }
+            else if (IsValidRapidAliasSegment(segment))
+            {
+                parsedToken = RapidToken.FromAlias(segment);
+            }
+            else
+            {
+                syntaxErrors.Add($"Invalid token syntax '{segment}'.");
+                continue;
+            }
+
+            tokens.Add(parsedToken);
+
+            var matched = TemplateEngine.FindContentMatchingToken(contents, parsedToken);
+            if (matched is null)
+            {
+                unknownAliases.Add(segment);
+            }
+            else
+            {
+                // Preserve duplicates in exact expression order (e.g. --a+a).
+                resolvedContents.Add(matched);
+            }
+        }
+
+        var isValid = syntaxErrors.Count == 0 && unknownAliases.Count == 0 && resolvedContents.Count > 0;
+        return new OrderedInsertPlanValidation(
+            isValid,
+            mode,
+            tokens,
+            resolvedContents,
+            syntaxErrors,
+            unknownAliases);
     }
 
     public bool IsValidRapidAlias(string? alias, out string? errorMessage)

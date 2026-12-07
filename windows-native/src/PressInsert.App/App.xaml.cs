@@ -11,17 +11,33 @@ namespace PressInsert.App;
 /// </summary>
 public partial class App : Application
 {
+    private readonly string[] _startupArgs;
     private AppLogger? _logger;
     private SingleInstanceGuard? _singleInstanceGuard;
     private AppController? _controller;
+    private int _processExitLogged;
+
+    public App() : this([])
+    {
+    }
+
+    public App(string[]? startupArgs)
+    {
+        _startupArgs = startupArgs ?? [];
+    }
 
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
 
+        var effectiveArgs = _startupArgs.Length > 0 ? _startupArgs : (e.Args ?? []);
+        var startupOptions = StartupOptions.Parse(effectiveArgs);
+
         _logger = new AppLogger();
         DispatcherUnhandledException += OnDispatcherUnhandledException;
         AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;
+        TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
+        AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
 
         try
         {
@@ -36,12 +52,14 @@ public partial class App : Application
                 return;
             }
 
-            _logger.Info("App", "PressInsert native WPF starting...");
+            _logger.Info(
+                "App",
+                $"PressInsert native WPF starting (autostart={startupOptions.IsAutoStartLaunch}, minimizedFlag={startupOptions.IsExplicitMinimized}).");
             var services = ServiceBootstrapper.CreateProductionServices(_logger);
             _controller = new AppController(_logger, services);
             MainWindow = _controller.MainWindow;
             _controller.MainWindow.RegisterWakeMessage(_singleInstanceGuard.WakeWindowMessage);
-            _controller.Start();
+            _controller.Start(effectiveArgs);
             _logger.Info("App", $"PressInsert ready (productionWired={services.IsProductionWired}).");
         }
         catch (Exception ex)
@@ -63,6 +81,11 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        DispatcherUnhandledException -= OnDispatcherUnhandledException;
+        AppDomain.CurrentDomain.UnhandledException -= OnDomainUnhandledException;
+        TaskScheduler.UnobservedTaskException -= OnUnobservedTaskException;
+        AppDomain.CurrentDomain.ProcessExit -= OnProcessExit;
+
         SafeDispose(_controller);
         _controller = null;
 
@@ -71,7 +94,7 @@ public partial class App : Application
 
         try
         {
-            _logger?.Info("App", "PressInsert exited cleanly.");
+            _logger?.Info("App", $"PressInsert exited cleanly (code={e.ApplicationExitCode}).");
         }
         catch
         {
@@ -106,7 +129,33 @@ public partial class App : Application
     {
         if (e.ExceptionObject is Exception ex)
         {
-            _logger?.Error("UnhandledDomain", "Unhandled AppDomain exception", ex);
+            _logger?.Error("UnhandledDomain", $"Unhandled AppDomain exception (terminating={e.IsTerminating})", ex);
+        }
+    }
+
+    private void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
+    {
+        try
+        {
+            _logger?.Error("UnhandledTask", "Unobserved background task exception", e.Exception);
+            e.SetObserved();
+        }
+        catch
+        {
+            // Never throw inside exception diagnostics.
+        }
+    }
+
+    private void OnProcessExit(object? sender, EventArgs e)
+    {
+        if (Interlocked.Exchange(ref _processExitLogged, 1) != 0) return;
+        try
+        {
+            _logger?.Info("App", "AppDomain ProcessExit reached.");
+        }
+        catch
+        {
+            // Logger may already be disposed during clean shutdown.
         }
     }
 }

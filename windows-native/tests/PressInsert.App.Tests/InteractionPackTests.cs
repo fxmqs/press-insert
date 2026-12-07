@@ -786,7 +786,9 @@ public sealed class InteractionPackTests(WpfStaTestHost host)
                     sv.UpdateLayout();
                     Assert.Equal(0.0, sv.HorizontalOffset);
 
-                    // Two-Pane Split mode: must NOT hijack vertical wheel scroll
+                    // Two-Pane Split mode (on wide >760 DIP window where split is unlocked): must NOT hijack vertical wheel scroll
+                    window.Width = 840;
+                    vm.UpdateWindowWidth(840);
                     vm.LayoutMode = AppLayoutMode.TwoPaneSplit;
                     window.UpdateLayout();
                     WpfStaTestHost.PumpDispatcher();
@@ -1793,6 +1795,8 @@ public sealed class InteractionPackTests(WpfStaTestHost host)
         public IInsertSequencePlanner InsertPlanner => inner.InsertPlanner;
         public IArchiveService ArchiveService => inner.ArchiveService;
         public IFindLostFilesService FindLostFilesService => inner.FindLostFilesService;
+        public PressInsert.Core.Ocr.OcrIndexStore OcrIndexStore => inner.OcrIndexStore;
+        public PressInsert.Core.Insertion.PasteStackState PasteStack => inner.PasteStack;
         public IClipboardEngine ClipboardEngine => inner.ClipboardEngine;
         public IClipboardMonitorService ClipboardMonitor => inner.ClipboardMonitor;
         public IForegroundTracker ForegroundTracker => inner.ForegroundTracker;
@@ -1802,6 +1806,7 @@ public sealed class InteractionPackTests(WpfStaTestHost host)
         public ISystemTrayService SystemTray => inner.SystemTray;
         public IAutoStartService AutoStart => inner.AutoStart;
         public IDwmHelper DwmHelper => inner.DwmHelper;
+        public IOcrService OcrService => inner.OcrService;
         public bool IsProductionWired => inner.IsProductionWired;
         public void Dispose() { }
     }

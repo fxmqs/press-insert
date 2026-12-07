@@ -43,6 +43,9 @@
         <!-- Shared Card Context Menu -->
         <ContextMenu x:Key="CardContextMenu" x:Shared="False" Opened="OnCardContextMenuOpened">
             <MenuItem Header="{DynamicResource Str.Insert}" Click="OnCardMenuInsertClick" />
+            <MenuItem Header="{DynamicResource Str.Card.AddToChord}" Click="OnCardMenuAddToChordClick" />
+            <MenuItem Header="{DynamicResource Str.Card.QuickLookButton}" Click="OnCardMenuQuickLookClick" />
+            <Separator />
             <MenuItem Header="{DynamicResource Str.Content.Star}" Click="OnCardMenuStarClick" />
             <MenuItem Header="{DynamicResource Str.Content.SwapPosition}" Click="OnCardMenuSwapClick" />
             <MenuItem Header="{DynamicResource Str.Content.MoveToLibrary}"
@@ -86,22 +89,24 @@
         </ContextMenu>
 
         <!-- ===================================================================
-             TEMPLATE 1: Tactile Deck (Default Original) Hardware Cartridge Card
+             TEMPLATE 1: v4 Optical Frameless Focal Plane Card (Default Original)
+             Unfocused: flat flush row, bottom 1px hairline, ZERO outer box, ZERO left stripe, ZERO <11px text
+             Focused: elevated 12px gallery card + 4-corner terracotta optical reticle + on-demand action bar
              =================================================================== -->
         <DataTemplate x:Key="OriginalCardTemplate">
             <StackPanel>
                 <!-- Concise Pinned Section Divider -->
                 <Grid Visibility="{Binding IsFirstStarred, Converter={StaticResource BoolToVis}}"
-                      Margin="2,2,2,7">
+                      Margin="2,4,2,6">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
                     <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
-                        <TextBlock Text="★" FontSize="10" Foreground="{DynamicResource StarActiveBrush}" VerticalAlignment="Center" Margin="0,0,4,0" />
+                        <TextBlock Text="★" FontSize="11" Foreground="{DynamicResource StarActiveBrush}" VerticalAlignment="Center" Margin="0,0,4,0" />
                         <TextBlock Text="{DynamicResource Str.Content.StarredHeader}"
-                                   FontSize="10.5"
-                                   FontWeight="Bold"
+                                   FontSize="11"
+                                   FontWeight="SemiBold"
                                    Foreground="{DynamicResource ForegroundVariantBrush}"
                                    VerticalAlignment="Center" />
                     </StackPanel>
@@ -110,22 +115,22 @@
 
                 <!-- Concise Regular Section Divider -->
                 <Grid Visibility="{Binding IsFirstUnstarred, Converter={StaticResource BoolToVis}}"
-                      Margin="2,8,2,7">
+                      Margin="2,10,2,6">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
                     <TextBlock Grid.Column="0"
                                Text="{DynamicResource Str.Content.StarredDivider}"
-                               FontSize="10.5"
-                               FontWeight="Bold"
+                               FontSize="11"
+                               FontWeight="SemiBold"
                                Foreground="{DynamicResource ForegroundVariantBrush}"
                                VerticalAlignment="Center"
                                Margin="0,0,8,0" />
                     <Border Grid.Column="1" Height="1" Background="{DynamicResource BorderSubtleBrush}" VerticalAlignment="Center" />
                 </Grid>
 
-                <!-- Physical Mechanical Cartridge Card (Stationary Outer Drop Container + Inner Translating CardRoot = 0.00 DIP Hit-Zone Drift) -->
+                <!-- Stationary Outer Drop Container + Sibling Focal Elevation Shadow + Inner Translating CardRoot -->
                 <Grid x:Name="CardDropContainer"
                       Background="Transparent"
                       AllowDrop="True"
@@ -133,12 +138,25 @@
                       DragOver="OnCardDragOver"
                       DragLeave="OnCardDragLeave"
                       Drop="OnCardDrop">
+                    <!-- Soft Elevation Shadow Rendered ONLY for Focused Focal Plane Card (No DynamicResource in Freezable!) -->
+                    <Border x:Name="FocalShadowLayer"
+                            Margin="0,5,0,5"
+                            CornerRadius="12"
+                            Background="{DynamicResource CardBackgroundBrush}"
+                            Visibility="Collapsed"
+                            IsHitTestVisible="False">
+                        <Border.Effect>
+                            <DropShadowEffect BlurRadius="18" ShadowDepth="5" Direction="270" Opacity="0.11" Color="#000000" />
+                        </Border.Effect>
+                    </Border>
+
                     <Border x:Name="CardRoot"
                             RenderTransformOrigin="0.5,0.5"
-                            Background="{DynamicResource CardBackgroundBrush}"
-                            BorderBrush="{DynamicResource CardLipBrush}"
-                            BorderThickness="1,1,1,2.5"
-                            CornerRadius="10"
+                            Background="Transparent"
+                            BorderBrush="{DynamicResource BorderSubtleBrush}"
+                            BorderThickness="0,0,0,1"
+                            CornerRadius="0"
+                            Margin="0"
                             Padding="0"
                             Cursor="Hand"
                             ContextMenu="{StaticResource CardContextMenu}"
@@ -154,345 +172,443 @@
                                 <TranslateTransform X="0" Y="0" />
                             </TransformGroup>
                         </Border.RenderTransform>
-                    <Border.ToolTip>
-                        <ToolTip Content="{Binding FullTooltipText}"
-                                 MaxWidth="420"
-                                 Visibility="{Binding DataContext.IsContentTooltipEnabled, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}" />
-                    </Border.ToolTip>
+                        <Border.ToolTip>
+                            <ToolTip Content="{Binding FullTooltipText}"
+                                     MaxWidth="420"
+                                     Visibility="{Binding DataContext.IsContentTooltipEnabled, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}" />
+                        </Border.ToolTip>
 
-                    <Grid>
-                        <!-- 3.5px Left Signal Selection Rail -->
-                        <Border x:Name="SelectionRail"
-                                Width="3.5"
-                                HorizontalAlignment="Left"
-                                VerticalAlignment="Stretch"
-                                Margin="0,7,0,7"
-                                CornerRadius="0,3,3,0"
-                                Background="{DynamicResource AccentPrimaryBrush}"
-                                Visibility="Collapsed" />
+                        <Grid>
+                            <!-- 4-Corner Terracotta Optical Reticle Brackets (Visible ONLY on Active Focal Card!) -->
+                            <Grid x:Name="OpticalReticle"
+                                  Visibility="Collapsed"
+                                  IsHitTestVisible="False"
+                                  Margin="4"
+                                  automation:AutomationProperties.AutomationId="CardOpticalReticle">
+                                <Border Width="9" Height="9" HorizontalAlignment="Left" VerticalAlignment="Top" BorderBrush="{DynamicResource ReticleBrush}" BorderThickness="1.5,1.5,0,0" />
+                                <Border Width="9" Height="9" HorizontalAlignment="Right" VerticalAlignment="Top" BorderBrush="{DynamicResource ReticleBrush}" BorderThickness="0,1.5,1.5,0" />
+                                <Border Width="9" Height="9" HorizontalAlignment="Left" VerticalAlignment="Bottom" BorderBrush="{DynamicResource ReticleBrush}" BorderThickness="1.5,0,0,1.5" />
+                                <Border Width="9" Height="9" HorizontalAlignment="Right" VerticalAlignment="Bottom" BorderBrush="{DynamicResource ReticleBrush}" BorderThickness="0,0,1.5,1.5" />
+                            </Grid>
 
-                        <StackPanel Margin="13,10,12,10">
-                            <!-- Top Hardware Badge Strip + Responsive Inline Action Bar (2-row on narrow <460px workspace!) -->
-                            <Grid Margin="0,0,0,7">
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                </Grid.RowDefinitions>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
+                            <StackPanel Margin="14,11,14,11">
+                                <!-- Top Quiet Metadata Strip: Left Modality/Badges | Right Order + RapidId + Inline Alias -->
+                                <Grid Margin="0,0,0,7">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
 
-                                <!-- Right Inline Action Bar (Col 1 Row 0 normally; Row 1 Span 2 on Narrow Workspace) -->
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <StackPanel.Style>
-                                        <Style TargetType="StackPanel">
-                                            <Setter Property="Grid.Row" Value="0" />
-                                            <Setter Property="Grid.Column" Value="1" />
-                                            <Setter Property="Grid.ColumnSpan" Value="1" />
-                                            <Setter Property="HorizontalAlignment" Value="Right" />
-                                            <Setter Property="Margin" Value="8,0,0,0" />
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding DataContext.IsNarrowWorkspace, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
-                                                    <Setter Property="Grid.Row" Value="1" />
-                                                    <Setter Property="Grid.Column" Value="0" />
-                                                    <Setter Property="Grid.ColumnSpan" Value="2" />
-                                                    <Setter Property="HorizontalAlignment" Value="Right" />
-                                                    <Setter Property="Margin" Value="0,5,0,0" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </StackPanel.Style>
-                                    <Button x:Name="QuickInsertBtn"
-                                            Style="{StaticResource CardInsertMicroButtonStyle}"
-                                            Padding="8,2.5"
-                                            FontSize="11"
-                                            Opacity="1.0"
-                                            Margin="0,0,4,0"
-                                            ToolTip="{DynamicResource Str.Insert}"
-                                            Click="OnCardInsertButtonClick">
-                                        <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="&#xE945;" FontFamily="Segoe MDL2 Assets" FontSize="10" VerticalAlignment="Center" Margin="0,0,3,0" />
-                                            <TextBlock Text="{DynamicResource Str.Card.QuickInsert}" VerticalAlignment="Center" />
-                                        </StackPanel>
-                                    </Button>
-                                    <StackPanel x:Name="SecondaryActions" Orientation="Horizontal" Opacity="0.92">
-                                        <Button Style="{StaticResource GhostIconButtonStyle}" Padding="4.5,2.5" FontFamily="Segoe MDL2 Assets" Content="&#xE8C8;" FontSize="11.5" ToolTip="{DynamicResource Str.Copy}" Click="OnCardCopyButtonClick" />
-                                        <Button Style="{StaticResource GhostIconButtonStyle}" Padding="4.5,2.5" FontFamily="Segoe MDL2 Assets" Content="&#xE70F;" FontSize="11.5" ToolTip="{DynamicResource Str.Edit}" Click="OnCardEditButtonClick" />
-                                        <Button Style="{StaticResource GhostIconButtonStyle}" Padding="4.5,2.5" Content="⇅" FontSize="12" ToolTip="{DynamicResource Str.Content.SwapPosition}" Click="OnCardSwapButtonClick" />
-                                        <Button Style="{StaticResource GhostIconButtonStyle}" Padding="4.5,2.5" FontFamily="Segoe MDL2 Assets" Content="&#xE890;" FontSize="11.5" ToolTip="{DynamicResource Str.Preview}" Click="OnCardPreviewButtonClick" />
-                                    </StackPanel>
-                                    <Button x:Name="StarBtn" Style="{StaticResource GhostIconButtonStyle}" Padding="4.5,2.5" Opacity="0.92" ToolTip="{DynamicResource Str.Content.Star}" Click="OnCardStarButtonClick">
-                                        <TextBlock x:Name="StarIcon" Text="☆" FontSize="13.5" Foreground="{DynamicResource ForegroundVariantBrush}" />
-                                    </Button>
-                                </StackPanel>
-
-                                <!-- Left Hardware Badges: Micro LED + Order Pin + ID + Inline Alias / + Alias + Type -->
-                                <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <WrapPanel.Style>
-                                        <Style TargetType="WrapPanel">
-                                            <Setter Property="Grid.Row" Value="0" />
-                                            <Setter Property="Grid.Column" Value="0" />
-                                            <Setter Property="Grid.ColumnSpan" Value="1" />
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding DataContext.IsNarrowWorkspace, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
-                                                    <Setter Property="Grid.ColumnSpan" Value="2" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </WrapPanel.Style>
-                                    <!-- Micro Hardware Status LED -->
-                                    <Ellipse x:Name="MicroLed"
-                                             Width="6.5"
-                                             Height="6.5"
-                                             Fill="{DynamicResource BorderStrongBrush}"
-                                             VerticalAlignment="Center"
-                                             Margin="0,0,7,0" />
-
-                                    <!-- Multi-Select Order Pin (#1, #2) -->
-                                    <Border Visibility="{Binding HasSelectionOrder, Converter={StaticResource BoolToVis}}"
-                                            Background="{DynamicResource AccentPrimaryBrush}"
-                                            BorderBrush="{DynamicResource SignalLipBrush}"
-                                            BorderThickness="0,0,0,1.5"
-                                            CornerRadius="4"
-                                            Padding="6.5,1"
-                                            Margin="0,0,6,0"
-                                            VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding SelectionOrderLabel}"
+                                    <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding TypeIconGlyph}"
+                                                   FontFamily="Segoe MDL2 Assets"
+                                                   FontSize="11.5"
+                                                   Foreground="{DynamicResource ForegroundVariantBrush}"
+                                                   VerticalAlignment="Center"
+                                                   Margin="0,0,5,0" />
+                                        <TextBlock x:Name="TypeLabelText"
+                                                   Text="{Binding TypeBadgeLabel}"
                                                    FontFamily="{StaticResource MonoFontFamily}"
-                                                   Typography.NumeralAlignment="Tabular"
-                                                   FontSize="10.5"
-                                                   FontWeight="Bold"
-                                                   Foreground="{DynamicResource AccentForegroundBrush}" />
-                                    </Border>
+                                                   FontSize="11"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource ForegroundVariantBrush}"
+                                                   VerticalAlignment="Center"
+                                                   Margin="0,0,8,0" />
 
-                                    <!-- Numeric Rapid ID Badge (Inline Click Edit) -->
-                                    <Grid Margin="0,0,6,0" VerticalAlignment="Center">
-                                        <Border Visibility="{Binding IsEditingRapidId, Converter={StaticResource InvBoolToVis}}"
-                                                Background="{DynamicResource SurfaceBrush}"
-                                                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                        <Border Visibility="{Binding HasTemplateVariables, Converter={StaticResource BoolToVis}}"
+                                                Background="{DynamicResource TemplateVarBgBrush}"
+                                                BorderBrush="{DynamicResource TemplateVarBorderBrush}"
                                                 BorderThickness="1"
                                                 CornerRadius="4"
-                                                Padding="6.5,1.5"
-                                                ToolTip="{DynamicResource Str.Content.EditRapidIdTooltip}"
-                                                MouseLeftButtonDown="OnRapidIdBadgeClick">
-                                            <TextBlock Text="{Binding RapidId}"
+                                                Padding="6,1"
+                                                Margin="0,0,6,0"
+                                                VerticalAlignment="Center">
+                                            <TextBlock Text="{}{{var}}"
+                                                       FontFamily="{StaticResource MonoFontFamily}"
+                                                       FontSize="11"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TemplateVarFgBrush}" />
+                                        </Border>
+
+                                        <Border Visibility="{Binding IsOcrSearchHit, Converter={StaticResource BoolToVis}}"
+                                                Background="{DynamicResource AccentSoftBrush}"
+                                                BorderBrush="{DynamicResource AccentBorderBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="4"
+                                                Padding="6,1"
+                                                Margin="0,0,6,0"
+                                                VerticalAlignment="Center">
+                                            <TextBlock Text="OCR"
+                                                       FontFamily="{StaticResource MonoFontFamily}"
+                                                       FontSize="11"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource AccentTextBrush}" />
+                                        </Border>
+
+                                        <Border Visibility="{Binding IsFileMissing, Converter={StaticResource BoolToVis}}"
+                                                Background="{DynamicResource DestructiveSoftBrush}"
+                                                BorderBrush="{DynamicResource DestructiveBorderBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="4"
+                                                Padding="6,1"
+                                                Margin="0,0,6,0"
+                                                VerticalAlignment="Center">
+                                            <TextBlock Text="{DynamicResource Str.Content.MissingFile}"
+                                                       FontSize="11"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource DestructiveBrush}" />
+                                        </Border>
+                                    </WrapPanel>
+
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                                        <!-- Order / Chord Sequence Pin (#1, #2) -->
+                                        <Border Visibility="{Binding HasEffectiveOrderBadge, Converter={StaticResource BoolToVis}}"
+                                                Background="{DynamicResource AccentSoftBrush}"
+                                                BorderBrush="{DynamicResource AccentBorderBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="4"
+                                                Padding="6,1"
+                                                Margin="0,0,6,0"
+                                                VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding EffectiveOrderBadgeText}"
                                                        FontFamily="{StaticResource MonoFontFamily}"
                                                        Typography.NumeralAlignment="Tabular"
                                                        FontSize="11"
                                                        FontWeight="Bold"
-                                                       Foreground="{DynamicResource ForegroundBrush}" />
+                                                       Foreground="{DynamicResource AccentTextBrush}" />
                                         </Border>
-                                        <TextBox Text="{Binding EditingRapidIdText, UpdateSourceTrigger=PropertyChanged}"
-                                                 Visibility="{Binding IsEditingRapidId, Converter={StaticResource BoolToVis}}"
-                                                 Width="56"
-                                                 Height="22"
-                                                 FontFamily="{StaticResource MonoFontFamily}"
-                                                 FontSize="11"
-                                                 Padding="4,1"
-                                                 InputMethod.IsInputMethodEnabled="False"
-                                                 InputMethod.PreferredImeState="Off"
-                                                 Style="{StaticResource SurfaceTextBoxStyle}"
-                                                 IsVisibleChanged="OnInlineRapidIdVisibleChanged"
-                                                 KeyDown="OnInlineRapidIdKeyDown"
-                                                 LostFocus="OnInlineRapidIdLostFocus" />
-                                    </Grid>
 
-                                    <!-- Inline 1-Click Alias Slot (Dymo Existing Alias | Dashed + Alias | Obsidian Inline Editor) -->
-                                    <Grid Margin="0,0,6,0" VerticalAlignment="Center">
-                                        <infra:LiteralTextButton Content="{Binding DirectTriggerSyntax}"
-                                                                 Visibility="{Binding ShowExistingAliasPill, Converter={StaticResource BoolToVis}}"
-                                                                 Style="{StaticResource DirectTriggerPillButtonStyle}"
-                                                                 ToolTip="{Binding DirectTriggerTooltip}"
-                                                                 Command="{Binding BeginEditRapidAliasCommand}"
-                                                                 automation:AutomationProperties.AutomationId="EditAliasButton"
-                                                                 automation:AutomationProperties.Name="{Binding DirectTriggerSyntax}" />
-
-                                        <Button Content="{DynamicResource Str.Card.AddAlias}"
-                                                Visibility="{Binding ShowAddAliasButton, Converter={StaticResource BoolToVis}}"
-                                                Style="{StaticResource AddAliasPillButtonStyle}"
-                                                ToolTip="{DynamicResource Str.Card.AddAliasTooltip}"
-                                                Command="{Binding BeginEditRapidAliasCommand}"
-                                                automation:AutomationProperties.AutomationId="AddAliasButton"
-                                                automation:AutomationProperties.Name="{DynamicResource Str.Card.AddAlias}" />
-
-                                        <Border Visibility="{Binding IsEditingRapidAlias, Converter={StaticResource BoolToVis}}"
-                                                Background="{DynamicResource OledBackgroundBrush}"
-                                                BorderBrush="{DynamicResource AccentSecondaryBrush}"
-                                                BorderThickness="1.5"
-                                                CornerRadius="5"
-                                                Padding="6,1,3,1">
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                <TextBlock Text="--"
+                                        <!-- Inline Rapid ID -->
+                                        <Grid Margin="0,0,6,0" VerticalAlignment="Center">
+                                            <Border Visibility="{Binding IsEditingRapidId, Converter={StaticResource InvBoolToVis}}"
+                                                    Background="Transparent"
+                                                    Padding="4,1"
+                                                    ToolTip="{DynamicResource Str.Content.EditRapidIdTooltip}"
+                                                    MouseLeftButtonDown="OnRapidIdBadgeClick">
+                                                <TextBlock Text="{Binding RapidId, StringFormat=#{0}}"
                                                            FontFamily="{StaticResource MonoFontFamily}"
+                                                           Typography.NumeralAlignment="Tabular"
                                                            FontSize="11"
-                                                           FontWeight="Bold"
-                                                           Foreground="{DynamicResource OledAmberLedBrush}"
-                                                           VerticalAlignment="Center"
-                                                           Margin="0,0,3,0" />
-                                                <TextBox Text="{Binding EditingRapidAliasText, UpdateSourceTrigger=PropertyChanged}"
-                                                         MinWidth="88"
-                                                         MaxWidth="156"
-                                                         Height="20"
-                                                         BorderThickness="0"
-                                                         Background="Transparent"
-                                                         Foreground="{DynamicResource OledForegroundBrush}"
-                                                         CaretBrush="{DynamicResource OledMintLedBrush}"
-                                                         SelectionBrush="{DynamicResource AccentPrimaryBrush}"
-                                                         FontFamily="{StaticResource MonoFontFamily}"
-                                                         FontSize="11"
-                                                         FontWeight="SemiBold"
-                                                         Padding="0"
-                                                         VerticalContentAlignment="Center"
-                                                         InputMethod.IsInputMethodEnabled="False"
-                                                         InputMethod.PreferredImeState="Off"
-                                                         IsVisibleChanged="OnInlineRapidAliasVisibleChanged"
-                                                         KeyDown="OnInlineRapidAliasKeyDown"
-                                                         LostFocus="OnInlineRapidAliasLostFocus"
-                                                         automation:AutomationProperties.AutomationId="InlineAliasInput" />
-                                            </StackPanel>
-                                        </Border>
-                                    </Grid>
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource ForegroundVariantBrush}" />
+                                            </Border>
+                                            <TextBox Text="{Binding EditingRapidIdText, UpdateSourceTrigger=PropertyChanged}"
+                                                     Visibility="{Binding IsEditingRapidId, Converter={StaticResource BoolToVis}}"
+                                                     Width="56"
+                                                     Height="22"
+                                                     FontFamily="{StaticResource MonoFontFamily}"
+                                                     FontSize="11"
+                                                     Padding="4,1"
+                                                     InputMethod.IsInputMethodEnabled="False"
+                                                     InputMethod.PreferredImeState="Off"
+                                                     Style="{StaticResource SurfaceTextBoxStyle}"
+                                                     IsVisibleChanged="OnInlineRapidIdVisibleChanged"
+                                                     KeyDown="OnInlineRapidIdKeyDown"
+                                                     LostFocus="OnInlineRapidIdLostFocus" />
+                                        </Grid>
 
-                                    <!-- Semantic Type Pill -->
-                                    <Border x:Name="TypeBadgeBorder"
+                                        <!-- Inline 1-Click Alias Slot (Existing Alias | + Add Alias | Inline Editor) -->
+                                        <Grid VerticalAlignment="Center">
+                                            <infra:LiteralTextButton Content="{Binding DirectTriggerSyntax}"
+                                                                     Visibility="{Binding ShowExistingAliasPill, Converter={StaticResource BoolToVis}}"
+                                                                     Style="{StaticResource DirectTriggerPillButtonStyle}"
+                                                                     FontSize="11"
+                                                                     ToolTip="{Binding DirectTriggerTooltip}"
+                                                                     Command="{Binding BeginEditRapidAliasCommand}"
+                                                                     automation:AutomationProperties.AutomationId="EditAliasButton"
+                                                                     automation:AutomationProperties.Name="{Binding DirectTriggerSyntax}" />
+
+                                            <Button Content="{DynamicResource Str.Card.AddAlias}"
+                                                    Visibility="{Binding ShowAddAliasButton, Converter={StaticResource BoolToVis}}"
+                                                    Style="{StaticResource AddAliasPillButtonStyle}"
+                                                    FontSize="11"
+                                                    ToolTip="{DynamicResource Str.Card.AddAliasTooltip}"
+                                                    Command="{Binding BeginEditRapidAliasCommand}"
+                                                    automation:AutomationProperties.AutomationId="AddAliasButton"
+                                                    automation:AutomationProperties.Name="{DynamicResource Str.Card.AddAlias}" />
+
+                                            <Border Visibility="{Binding IsEditingRapidAlias, Converter={StaticResource BoolToVis}}"
+                                                    Background="{DynamicResource OledBackgroundBrush}"
+                                                    BorderBrush="{DynamicResource AccentSecondaryBrush}"
+                                                    BorderThickness="1.5"
+                                                    CornerRadius="5"
+                                                    Padding="6,1,3,1">
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <TextBlock Text="--"
+                                                               FontFamily="{StaticResource MonoFontFamily}"
+                                                               FontSize="11"
+                                                               FontWeight="Bold"
+                                                               Foreground="{DynamicResource OledAmberLedBrush}"
+                                                               VerticalAlignment="Center"
+                                                               Margin="0,0,3,0" />
+                                                    <TextBox Text="{Binding EditingRapidAliasText, UpdateSourceTrigger=PropertyChanged}"
+                                                             MinWidth="88"
+                                                             MaxWidth="156"
+                                                             Height="20"
+                                                             BorderThickness="0"
+                                                             Background="Transparent"
+                                                             Foreground="{DynamicResource OledForegroundBrush}"
+                                                             CaretBrush="{DynamicResource OledMintLedBrush}"
+                                                             SelectionBrush="{DynamicResource AccentPrimaryBrush}"
+                                                             FontFamily="{StaticResource MonoFontFamily}"
+                                                             FontSize="11"
+                                                             FontWeight="SemiBold"
+                                                             Padding="0"
+                                                             VerticalContentAlignment="Center"
+                                                             InputMethod.IsInputMethodEnabled="False"
+                                                             InputMethod.PreferredImeState="Off"
+                                                             IsVisibleChanged="OnInlineRapidAliasVisibleChanged"
+                                                             KeyDown="OnInlineRapidAliasKeyDown"
+                                                             LostFocus="OnInlineRapidAliasLostFocus"
+                                                             automation:AutomationProperties.AutomationId="InlineAliasInput" />
+                                                </StackPanel>
+                                            </Border>
+                                        </Grid>
+                                    </StackPanel>
+                                </Grid>
+
+                                <!-- SMART CARD FACE A: 0px Square Physical Color Swatch -->
+                                <StackPanel Orientation="Horizontal"
+                                            VerticalAlignment="Center"
+                                            Visibility="{Binding HasColorSwatch, Converter={StaticResource BoolToVis}}">
+                                    <Border Width="44"
+                                            Height="32"
+                                            CornerRadius="0"
+                                            Background="{Binding ColorSwatch.SwatchBrush}"
+                                            BorderBrush="{DynamicResource BorderStrongBrush}"
+                                            BorderThickness="1"
+                                            Margin="0,0,12,0"
+                                            automation:AutomationProperties.AutomationId="CardColorSwatch" />
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding ColorSwatch.CanonicalHex}"
+                                                   FontFamily="{StaticResource MonoFontFamily}"
+                                                   FontSize="13.5"
+                                                   FontWeight="Bold"
+                                                   Foreground="{DynamicResource ForegroundBrush}" />
+                                        <TextBlock Text="{Binding ColorSwatch.DetailSpec}"
+                                                   FontFamily="{StaticResource MonoFontFamily}"
+                                                   FontSize="11"
+                                                   Foreground="{DynamicResource ForegroundVariantBrush}"
+                                                   Margin="0,2,0,0" />
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <!-- SMART CARD FACE B: Image Thumbnail + Filename + Offline OCR Snippet -->
+                                <Grid Visibility="{Binding IsImageFile, Converter={StaticResource BoolToVis}}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0"
+                                            Width="96"
+                                            Height="54"
+                                            CornerRadius="2"
                                             Background="{DynamicResource SurfaceBrush}"
                                             BorderBrush="{DynamicResource BorderSubtleBrush}"
                                             BorderThickness="1"
-                                            CornerRadius="4"
-                                            Padding="6,1.5"
-                                            Margin="0,0,6,0"
-                                            VerticalAlignment="Center">
-                                        <TextBlock x:Name="TypeLabelText"
-                                                   Text="{Binding TypeBadgeLabel}"
-                                                   FontFamily="{StaticResource MonoFontFamily}"
-                                                   FontSize="10"
-                                                   FontWeight="Bold"
-                                                   Foreground="{DynamicResource ForegroundVariantBrush}" />
+                                            Margin="0,0,12,0"
+                                            VerticalAlignment="Top">
+                                        <Grid>
+                                            <TextBlock Text="&#xEB9F;"
+                                                       FontFamily="Segoe MDL2 Assets"
+                                                       FontSize="18"
+                                                       Foreground="{DynamicResource ForegroundVariantBrush}"
+                                                       HorizontalAlignment="Center"
+                                                       VerticalAlignment="Center"
+                                                       Visibility="{Binding HasThumbnail, Converter={StaticResource InvBoolToVis}}" />
+                                            <Image Source="{Binding Thumbnail}"
+                                                   Stretch="UniformToFill"
+                                                   Visibility="{Binding HasThumbnail, Converter={StaticResource BoolToVis}}" />
+                                        </Grid>
                                     </Border>
-
-                                    <!-- Template Variables Badge -->
-                                    <Border Visibility="{Binding HasTemplateVariables, Converter={StaticResource BoolToVis}}"
-                                            Background="{DynamicResource TemplateVarBgBrush}"
-                                            BorderBrush="{DynamicResource TemplateVarBorderBrush}"
-                                            BorderThickness="1"
-                                            CornerRadius="4"
-                                            Padding="6,1.5"
-                                            Margin="0,0,6,0"
-                                            VerticalAlignment="Center">
-                                        <TextBlock Text="{}{{var}}"
-                                                   FontFamily="{StaticResource MonoFontFamily}"
-                                                   FontSize="10"
-                                                   FontWeight="Bold"
-                                                   Foreground="{DynamicResource TemplateVarFgBrush}" />
-                                    </Border>
-
-                                    <!-- Missing File Warning -->
-                                    <Border Visibility="{Binding IsFileMissing, Converter={StaticResource BoolToVis}}"
-                                            Background="{DynamicResource DestructiveSoftBrush}"
-                                            BorderBrush="{DynamicResource DestructiveBorderBrush}"
-                                            BorderThickness="1"
-                                            CornerRadius="4"
-                                            Padding="6,1.5"
-                                            VerticalAlignment="Center">
-                                        <TextBlock Text="{DynamicResource Str.Content.MissingFile}"
-                                                   FontSize="10"
-                                                   FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource DestructiveBrush}" />
-                                    </Border>
-                                </WrapPanel>
-                            </Grid>
-
-                            <!-- Cartridge Body: Thumbnail + Crisp Preview + Clean Inline Meta & Tags (ZERO char-count noise!) -->
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-
-                                <!-- Hardware-Antialiased Rounded Thumbnail -->
-                                <Border Grid.Column="0"
-                                        Visibility="{Binding HasThumbnail, Converter={StaticResource BoolToVis}}"
-                                        Width="58"
-                                        Height="58"
-                                        CornerRadius="7"
-                                        BorderBrush="{DynamicResource BorderSubtleBrush}"
-                                        BorderThickness="1"
-                                        Margin="0,0,12,0"
-                                        VerticalAlignment="Top">
-                                    <Border.Background>
-                                        <ImageBrush ImageSource="{Binding Thumbnail}" Stretch="UniformToFill" />
-                                    </Border.Background>
-                                </Border>
-
-                                <StackPanel Grid.Column="1" MinWidth="0" VerticalAlignment="Center">
-                                    <TextBlock x:Name="PreviewText"
-                                               Text="{Binding PrimaryPreviewText}"
-                                               FontSize="13"
-                                               LineHeight="19.5"
-                                               MaxHeight="42"
-                                               Foreground="{DynamicResource ForegroundBrush}"
-                                               TextWrapping="Wrap"
-                                               TextTrimming="CharacterEllipsis" />
-
-                                    <!-- Compact Meta & Tags Row (File size / User Note / Tags only — zero synthetic small text) -->
-                                    <WrapPanel Orientation="Horizontal" Margin="0,5,0,0" VerticalAlignment="Center">
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding PrimaryPreviewText}"
+                                                   FontSize="13"
+                                                   FontWeight="Medium"
+                                                   Foreground="{DynamicResource ForegroundBrush}"
+                                                   TextTrimming="CharacterEllipsis" />
                                         <TextBlock Text="{Binding SecondaryMetaText}"
                                                    Visibility="{Binding SecondaryMetaText, Converter={StaticResource HasValueToVis}}"
                                                    FontFamily="{StaticResource MonoFontFamily}"
-                                                   Typography.NumeralAlignment="Tabular"
-                                                   FontSize="10.5"
+                                                   FontSize="11"
                                                    Foreground="{DynamicResource ForegroundVariantBrush}"
-                                                   VerticalAlignment="Center"
-                                                   Margin="0,0,7,2" />
+                                                   Margin="0,2,0,0" />
+                                        <TextBlock Text="{Binding OcrSnippetText, StringFormat=OCR: {0}}"
+                                                   Visibility="{Binding HasOcrText, Converter={StaticResource BoolToVis}}"
+                                                   FontSize="11"
+                                                   Foreground="{DynamicResource ForegroundSecondaryBrush}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Margin="0,3,0,0" />
+                                    </StackPanel>
+                                </Grid>
 
-                                        <Border Visibility="{Binding HasNote, Converter={StaticResource BoolToVis}}"
-                                                BorderBrush="{DynamicResource BorderStrongBrush}"
-                                                BorderThickness="2,0,0,0"
-                                                Padding="6,0,0,0"
-                                                Margin="0,0,7,2"
-                                                VerticalAlignment="Center">
-                                            <TextBlock Text="{Binding NoteText}"
-                                                       FontSize="11"
-                                                       Foreground="{DynamicResource ForegroundSecondaryBrush}"
-                                                       TextTrimming="CharacterEllipsis"
-                                                       MaxWidth="320" />
-                                        </Border>
+                                <!-- SMART CARD FACE C: Non-Image File Extension Badge + Crisp Metadata -->
+                                <Grid Visibility="{Binding IsNonImageFile, Converter={StaticResource BoolToVis}}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0"
+                                            Width="38"
+                                            Height="38"
+                                            CornerRadius="2"
+                                            Background="{DynamicResource SurfaceBrush}"
+                                            BorderBrush="{DynamicResource BorderStrongBrush}"
+                                            BorderThickness="1"
+                                            Margin="0,0,12,0"
+                                            VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding FileExtensionBadge}"
+                                                   FontFamily="{StaticResource MonoFontFamily}"
+                                                   FontSize="11"
+                                                   FontWeight="Bold"
+                                                   Foreground="{DynamicResource ForegroundBrush}"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding PrimaryPreviewText}"
+                                                   FontFamily="{StaticResource MonoFontFamily}"
+                                                   FontSize="12.5"
+                                                   FontWeight="Medium"
+                                                   Foreground="{DynamicResource ForegroundBrush}"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{Binding SecondaryMetaText}"
+                                                   Visibility="{Binding SecondaryMetaText, Converter={StaticResource HasValueToVis}}"
+                                                   FontFamily="{StaticResource MonoFontFamily}"
+                                                   FontSize="11"
+                                                   Foreground="{DynamicResource ForegroundVariantBrush}"
+                                                   Margin="0,2,0,0" />
+                                    </StackPanel>
+                                </Grid>
 
-                                        <ItemsControl ItemsSource="{Binding TagChips}"
-                                                      Visibility="{Binding HasTags, Converter={StaticResource BoolToVis}}">
-                                            <ItemsControl.ItemsPanel>
-                                                <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
-                                            </ItemsControl.ItemsPanel>
-                                            <ItemsControl.ItemTemplate>
-                                                <DataTemplate>
-                                                    <infra:LiteralTextButton Content="{Binding Name}"
-                                                                             Style="{StaticResource CardTagChipButtonStyle}"
-                                                                             Command="{Binding DataContext.ToggleTagFilterCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                             CommandParameter="{Binding Name}"
-                                                                             ToolTip="{Binding TooltipText}"
-                                                                             Margin="0,0,5,2"
-                                                                             automation:AutomationProperties.Name="{Binding Name}" />
-                                                </DataTemplate>
-                                            </ItemsControl.ItemTemplate>
-                                        </ItemsControl>
-                                    </WrapPanel>
-                                </StackPanel>
-                            </Grid>
-                        </StackPanel>
+                                <!-- SMART CARD FACE D: Standard Text / URL / Template Body -->
+                                <TextBlock x:Name="PreviewText"
+                                           Visibility="{Binding IsStandardTextBody, Converter={StaticResource BoolToVis}}"
+                                           Text="{Binding PrimaryPreviewText}"
+                                           FontSize="13"
+                                           LineHeight="19.5"
+                                           MaxHeight="42"
+                                           Foreground="{DynamicResource ForegroundBrush}"
+                                           TextWrapping="Wrap"
+                                           TextTrimming="CharacterEllipsis" />
 
-                        <!-- Warm Drop-Landing Confirmation Flash Overlay -->
-                        <Border x:Name="LandingFlashOverlay"
-                                CornerRadius="9"
-                                Background="{DynamicResource AccentSoftBrush}"
-                                BorderBrush="{DynamicResource AccentTextBrush}"
-                                BorderThickness="2"
-                                Opacity="0"
-                                IsHitTestVisible="False" />
-                    </Grid>
+                                <!-- Quiet Inline Note & Tag Chips (Zero Nested Card Borders) -->
+                                <WrapPanel Orientation="Horizontal" Margin="0,6,0,0" VerticalAlignment="Center">
+                                    <Border Visibility="{Binding HasNote, Converter={StaticResource BoolToVis}}"
+                                            BorderBrush="{DynamicResource BorderStrongBrush}"
+                                            BorderThickness="2,0,0,0"
+                                            Padding="6,0,0,0"
+                                            Margin="0,0,8,2"
+                                            VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding NoteText}"
+                                                   FontSize="11.5"
+                                                   Foreground="{DynamicResource ForegroundSecondaryBrush}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   MaxWidth="340" />
+                                    </Border>
+
+                                    <ItemsControl ItemsSource="{Binding TagChips}"
+                                                  Visibility="{Binding HasTags, Converter={StaticResource BoolToVis}}">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <infra:LiteralTextButton Content="{Binding Name}"
+                                                                         Style="{StaticResource CardTagChipButtonStyle}"
+                                                                         FontSize="11"
+                                                                         Command="{Binding DataContext.ToggleTagFilterCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                         CommandParameter="{Binding Name}"
+                                                                         ToolTip="{Binding TooltipText}"
+                                                                         Margin="0,0,5,2"
+                                                                         automation:AutomationProperties.Name="{Binding Name}" />
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </WrapPanel>
+
+                                <!-- ON-DEMAND FOCAL ACTION BAR (Collapsed at Rest; Visible ONLY on Active Focal Card!) -->
+                                <Border x:Name="FocalActionBar"
+                                        Visibility="Collapsed"
+                                        BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                        BorderThickness="0,1,0,0"
+                                        Margin="0,9,0,0"
+                                        Padding="0,8,0,0">
+                                    <DockPanel LastChildFill="True">
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0">
+                                            <StackPanel x:Name="SecondaryActions" Orientation="Horizontal" Opacity="1.0">
+                                                <Button Style="{StaticResource GhostIconButtonStyle}" Padding="5,3" FontFamily="Segoe MDL2 Assets" Content="&#xE8C8;" FontSize="12" ToolTip="{DynamicResource Str.Copy}" Click="OnCardCopyButtonClick" />
+                                                <Button Style="{StaticResource GhostIconButtonStyle}" Padding="5,3" FontFamily="Segoe MDL2 Assets" Content="&#xE70F;" FontSize="12" ToolTip="{DynamicResource Str.Edit}" Click="OnCardEditButtonClick" />
+                                                <Button Style="{StaticResource GhostIconButtonStyle}" Padding="5,3" Content="⇅" FontSize="12" ToolTip="{DynamicResource Str.Content.SwapPosition}" Click="OnCardSwapButtonClick" />
+                                                <Button Style="{StaticResource GhostIconButtonStyle}" Padding="5,3" FontFamily="Segoe MDL2 Assets" Content="&#xE890;" FontSize="12" ToolTip="{DynamicResource Str.Preview}" Click="OnCardPreviewButtonClick" />
+                                            </StackPanel>
+                                            <Button x:Name="StarBtn" Style="{StaticResource GhostIconButtonStyle}" Padding="5,3" Opacity="1.0" ToolTip="{DynamicResource Str.Content.Star}" Click="OnCardStarButtonClick">
+                                                <TextBlock x:Name="StarIcon" Text="☆" FontSize="13.5" Foreground="{DynamicResource ForegroundVariantBrush}" />
+                                            </Button>
+                                        </StackPanel>
+
+                                        <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <!-- K1 Arbitrated Card Insert Button (Terracotta ONLY when IsCardPrimaryCta == True!) -->
+                                            <Button x:Name="QuickInsertBtn"
+                                                    Padding="10,4"
+                                                    FontSize="11.5"
+                                                    Opacity="1.0"
+                                                    Margin="0,0,6,0"
+                                                    ToolTip="{DynamicResource Str.Insert}"
+                                                    Click="OnCardInsertButtonClick"
+                                                    automation:AutomationProperties.AutomationId="CardInsertButton">
+                                                <Button.Style>
+                                                    <Style TargetType="Button" BasedOn="{StaticResource V4SecondaryButtonStyle}">
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsCardPrimaryCta}" Value="True">
+                                                                <Setter Property="Background" Value="{DynamicResource AccentPrimaryBrush}" />
+                                                                <Setter Property="BorderBrush" Value="{DynamicResource AccentPrimaryBrush}" />
+                                                                <Setter Property="Foreground" Value="{DynamicResource AccentForegroundBrush}" />
+                                                                <Setter Property="FontWeight" Value="SemiBold" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Button.Style>
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock Text="&#xE945;" FontFamily="Segoe MDL2 Assets" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0" />
+                                                    <TextBlock Text="{DynamicResource Str.Card.QuickInsert}" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </Button>
+
+                                            <Button Content="{DynamicResource Str.Card.AddToChord}"
+                                                    Style="{StaticResource V4SecondaryButtonStyle}"
+                                                    Padding="9,4"
+                                                    FontSize="11.5"
+                                                    Margin="0,0,6,0"
+                                                    ToolTip="{DynamicResource Str.Card.AddToChordTooltip}"
+                                                    Command="{Binding AddToChordCommand}"
+                                                    automation:AutomationProperties.AutomationId="CardAddToChordButton" />
+
+                                            <Button Content="{DynamicResource Str.Card.QuickLookButton}"
+                                                    Style="{StaticResource V4SecondaryButtonStyle}"
+                                                    Padding="9,4"
+                                                    FontSize="11.5"
+                                                    Margin="0,0,4,0"
+                                                    ToolTip="{DynamicResource Str.Card.QuickLookTooltip}"
+                                                    Command="{Binding QuickLookCommand}"
+                                                    automation:AutomationProperties.AutomationId="CardQuickLookButton" />
+                                        </WrapPanel>
+                                    </DockPanel>
+                                </Border>
+                            </StackPanel>
+
+                            <!-- Warm Drop-Landing Confirmation Flash Overlay -->
+                            <Border x:Name="LandingFlashOverlay"
+                                    CornerRadius="11"
+                                    Background="{DynamicResource AccentSoftBrush}"
+                                    BorderBrush="{DynamicResource AccentTextBrush}"
+                                    BorderThickness="2"
+                                    Opacity="0"
+                                    IsHitTestVisible="False" />
+                        </Grid>
                     </Border>
 
-                    <!-- Zero-Height-Shift Tactile Drop Rails with Glowing End-Cap Dots (WCAG >= 3:1 Across All 6 States) -->
+                    <!-- Zero-Height-Shift Tactile Drop Rails with Glowing End-Cap Dots -->
                     <Border x:Name="DropInsertBeforeBar"
                             Background="Transparent"
                             Height="7"
@@ -525,37 +641,38 @@
                 <DataTrigger Binding="{Binding IsUrl}" Value="True">
                     <Setter TargetName="PreviewText" Property="FontFamily" Value="{StaticResource MonoFontFamily}" />
                     <Setter TargetName="PreviewText" Property="FontSize" Value="12" />
-                    <Setter TargetName="TypeBadgeBorder" Property="Background" Value="{DynamicResource UrlAccentSoftBrush}" />
-                    <Setter TargetName="TypeBadgeBorder" Property="BorderBrush" Value="{DynamicResource UrlAccentBorderBrush}" />
                     <Setter TargetName="TypeLabelText" Property="Foreground" Value="{DynamicResource UrlAccentTextBrush}" />
                 </DataTrigger>
                 <DataTrigger Binding="{Binding IsStarred}" Value="True">
                     <Setter TargetName="StarIcon" Property="Text" Value="★" />
                     <Setter TargetName="StarIcon" Property="Foreground" Value="{DynamicResource StarActiveBrush}" />
-                    <Setter TargetName="StarBtn" Property="Opacity" Value="1.0" />
-                    <Setter TargetName="MicroLed" Property="Fill" Value="{DynamicResource OledAmberLedBrush}" />
                 </DataTrigger>
-                <Trigger SourceName="CardRoot" Property="IsMouseOver" Value="True">
-                    <Setter TargetName="QuickInsertBtn" Property="Opacity" Value="1.0" />
-                    <Setter TargetName="SecondaryActions" Property="Opacity" Value="1.0" />
-                    <Setter TargetName="StarBtn" Property="Opacity" Value="1.0" />
-                </Trigger>
                 <MultiDataTrigger>
                     <MultiDataTrigger.Conditions>
                         <Condition Binding="{Binding IsMouseOver, ElementName=CardRoot}" Value="True" />
-                        <Condition Binding="{Binding IsSelected}" Value="False" />
+                        <Condition Binding="{Binding IsFocalCardActive}" Value="False" />
                     </MultiDataTrigger.Conditions>
-                    <Setter TargetName="CardRoot" Property="Background" Value="{DynamicResource CardHoverBackgroundBrush}" />
-                    <Setter TargetName="CardRoot" Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}" />
+                    <Setter TargetName="CardRoot" Property="Background" Value="{DynamicResource UnfocusedCardHoverBackgroundBrush}" />
                 </MultiDataTrigger>
-                <DataTrigger Binding="{Binding IsSelected}" Value="True">
-                    <Setter TargetName="CardRoot" Property="Background" Value="{DynamicResource CardSelectedBackgroundBrush}" />
-                    <Setter TargetName="CardRoot" Property="BorderBrush" Value="{DynamicResource CardSelectedBorderBrush}" />
-                    <Setter TargetName="SelectionRail" Property="Visibility" Value="Visible" />
-                    <Setter TargetName="MicroLed" Property="Fill" Value="{DynamicResource AccentPrimaryBrush}" />
-                    <Setter TargetName="QuickInsertBtn" Property="Opacity" Value="1.0" />
-                    <Setter TargetName="SecondaryActions" Property="Opacity" Value="1.0" />
-                    <Setter TargetName="StarBtn" Property="Opacity" Value="1.0" />
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding IsChordResonant}" Value="True" />
+                        <Condition Binding="{Binding IsFocalCardActive}" Value="False" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter TargetName="CardRoot" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                    <Setter TargetName="CardRoot" Property="BorderBrush" Value="{DynamicResource AccentBorderBrush}" />
+                    <Setter TargetName="CardRoot" Property="BorderThickness" Value="1" />
+                    <Setter TargetName="CardRoot" Property="CornerRadius" Value="10" />
+                </MultiDataTrigger>
+                <DataTrigger Binding="{Binding IsFocalCardActive}" Value="True">
+                    <Setter TargetName="FocalShadowLayer" Property="Visibility" Value="Visible" />
+                    <Setter TargetName="CardRoot" Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
+                    <Setter TargetName="CardRoot" Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}" />
+                    <Setter TargetName="CardRoot" Property="BorderThickness" Value="1" />
+                    <Setter TargetName="CardRoot" Property="CornerRadius" Value="12" />
+                    <Setter TargetName="CardRoot" Property="Margin" Value="0,5,0,5" />
+                    <Setter TargetName="OpticalReticle" Property="Visibility" Value="Visible" />
+                    <Setter TargetName="FocalActionBar" Property="Visibility" Value="Visible" />
                 </DataTrigger>
                 <DataTrigger Binding="{Binding IsSwapSource}" Value="True">
                     <Setter TargetName="CardRoot" Property="Opacity" Value="0.58" />
@@ -1425,7 +1542,7 @@
                                            Text="{Binding ItemCount}"
                                            FontFamily="{StaticResource MonoFontFamily}"
                                            Typography.NumeralAlignment="Tabular"
-                                           FontSize="10.5"
+                                           FontSize="11"
                                            FontWeight="Bold"
                                            Foreground="{DynamicResource TabUnselectedCountFgBrush}" />
                             </Border>
@@ -1593,7 +1710,7 @@
                                            Text="{Binding ItemCount}"
                                            FontFamily="{StaticResource MonoFontFamily}"
                                            Typography.NumeralAlignment="Tabular"
-                                           FontSize="10"
+                                           FontSize="11"
                                            FontWeight="Bold"
                                            Foreground="{DynamicResource TabUnselectedCountFgBrush}" />
                             </Border>
@@ -1754,12 +1871,14 @@
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <!-- ROW 0: TOP OLED HARDWARE DECK HEADER (Always Visible = QuickSettingsBar for UIA/E2E!) -->
+            <!-- ROW 0: TOP DECK HEADER (Always Visible = QuickSettingsBar for UIA/E2E!) -->
             <infra:AutomationGroupControl Grid.Row="0"
                                           Grid.Column="0"
                                           Grid.ColumnSpan="2"
@@ -1785,19 +1904,17 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
 
-                        <!-- Brand Keycap + Title (Hides title word at compact <680px so OLED SYNC:ON never clips!) -->
+                        <!-- Brand Mark + Title (Calm Monochrome Gallery Mark: Never Competes with Single K1 Terracotta CTA!) -->
                         <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
                             <Border Width="28"
                                     Height="28"
                                     CornerRadius="7"
-                                    Background="{DynamicResource AccentPrimaryBrush}"
-                                    BorderBrush="{DynamicResource SignalLipBrush}"
-                                    BorderThickness="0,0,0,2">
+                                    Background="{DynamicResource ForegroundBrush}">
                                 <TextBlock Text="PI"
                                            FontFamily="{StaticResource MonoFontFamily}"
                                            FontSize="11.5"
                                            FontWeight="ExtraBold"
-                                           Foreground="{DynamicResource AccentForegroundBrush}"
+                                           Foreground="{DynamicResource AppBackgroundBrush}"
                                            HorizontalAlignment="Center"
                                            VerticalAlignment="Center" />
                             </Border>
@@ -1826,7 +1943,7 @@
                                         Style="{StaticResource ObsidianGhostButtonStyle}"
                                         Padding="6,2"
                                         FontFamily="{StaticResource MonoFontFamily}"
-                                        FontSize="10"
+                                        FontSize="11"
                                         FontWeight="Bold"
                                         Command="{Binding ToggleClipboardMonitoringCommand}"
                                         ToolTip="{Binding ClipboardMonitorStatusText}"
@@ -1872,13 +1989,13 @@
 
                         <!-- Top-Right Hardware Switch Rack -->
                         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                            <!-- Hardware Layout Rocker Switch: Single | Split (原稿 | 二分栏) -->
+                            <!-- Hardware Layout Rocker Switch: Single | Split (原稿 | 二分栏; auto-locks single <= 760 DIP) -->
                             <Button Command="{Binding ToggleLayoutModeCommand}"
-                                    ToolTip="{DynamicResource Str.Layout.ToggleTooltip}"
+                                    ToolTip="{Binding LayoutToggleTooltip}"
                                     Cursor="Hand"
                                     Margin="0,0,6,0"
                                     automation:AutomationProperties.AutomationId="LayoutModeToggleButton"
-                                    automation:AutomationProperties.Name="{DynamicResource Str.Layout.ToggleTooltip}">
+                                    automation:AutomationProperties.Name="{Binding LayoutToggleTooltip}">
                                 <Button.Template>
                                     <ControlTemplate TargetType="Button">
                                         <Border Background="{DynamicResource SurfaceBrush}"
@@ -1930,17 +2047,21 @@
                                                     </StackPanel>
                                                 </Border>
 
-                                                <!-- Two-Pane Split Segment -->
+                                                <!-- Two-Pane Split Segment (Dimmed when Window Width <= 760 DIP) -->
                                                 <Border x:Name="SplitSeg" CornerRadius="5" Padding="7,3.5" BorderThickness="1">
                                                     <Border.Style>
                                                         <Style TargetType="Border">
                                                             <Setter Property="Background" Value="Transparent" />
                                                             <Setter Property="BorderBrush" Value="Transparent" />
+                                                            <Setter Property="Opacity" Value="1.0" />
                                                             <Style.Triggers>
                                                                 <DataTrigger Binding="{Binding IsSplitSidebarActive}" Value="True">
                                                                     <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
                                                                     <Setter Property="BorderBrush" Value="{DynamicResource CardLipBrush}" />
                                                                     <Setter Property="BorderThickness" Value="1,1,1,1.5" />
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding IsSplitLayoutAllowed}" Value="False">
+                                                                    <Setter Property="Opacity" Value="0.45" />
                                                                 </DataTrigger>
                                                             </Style.Triggers>
                                                         </Style>
@@ -1998,15 +2119,15 @@
                                 <TextBlock Text="{Binding SoundIconGlyph}" FontFamily="Segoe MDL2 Assets" FontSize="12" VerticalAlignment="Center" />
                             </Button>
 
-                            <!-- Signal Terracotta Quick Insert Trigger Keycap -->
-                            <Button Style="{StaticResource TactileSignalButtonStyle}"
+                            <!-- Calm Secondary Quick Insert Trigger Keycap (K1: Never Competes with Single Terracotta Primary CTA!) -->
+                            <Button Style="{StaticResource TactileKeyButtonStyle}"
                                     Padding="9,4.5"
                                     Margin="0,0,5,0"
                                     Command="{Binding OpenQuickInsertCommand}"
                                     automation:AutomationProperties.AutomationId="QuickInsertTriggerButton"
                                     automation:AutomationProperties.Name="{DynamicResource Str.QuickInsert.Title}">
                                 <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="&#xE945;" FontFamily="Segoe MDL2 Assets" FontSize="10.5" VerticalAlignment="Center" Margin="0,0,4,0" />
+                                    <TextBlock Text="&#xE945;" FontFamily="Segoe MDL2 Assets" FontSize="11" Foreground="{DynamicResource AccentTextBrush}" VerticalAlignment="Center" Margin="0,0,4,0" />
                                     <TextBlock Text="{DynamicResource Str.QuickInsert.Button}" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
@@ -2035,7 +2156,7 @@
                 </Border>
             </infra:AutomationGroupControl>
 
-            <!-- COLLAPSIBLE UTILITY DRAWER (Row 1 Full-Width when Expanded in SingleColumn | Row 6 Sidebar Bottom in Split!) -->
+            <!-- COLLAPSIBLE UTILITY DRAWER (Row 1 Full-Width when Expanded in SingleColumn | Row 7 Sidebar Bottom in Split!) -->
             <Border Visibility="{Binding IsUtilityDrawerVisible, Converter={StaticResource BoolToVis}}"
                     Background="{DynamicResource LibraryBarBackgroundBrush}"
                     BorderBrush="{DynamicResource LibraryBarBorderBrush}">
@@ -2050,7 +2171,7 @@
                             <DataTrigger Binding="{Binding IsSplitSidebarActive}" Value="True">
                                 <Setter Property="Grid.Column" Value="0" />
                                 <Setter Property="Grid.ColumnSpan" Value="1" />
-                                <Setter Property="Grid.Row" Value="6" />
+                                <Setter Property="Grid.Row" Value="7" />
                                 <Setter Property="BorderThickness" Value="0,1,1,0" />
                                 <Setter Property="Padding" Value="8,7" />
                             </DataTrigger>
@@ -2105,7 +2226,7 @@
                             <DataTrigger Binding="{Binding IsSplitSidebarActive}" Value="True">
                                 <Setter Property="Grid.Column" Value="0" />
                                 <Setter Property="Grid.Row" Value="2" />
-                                <Setter Property="Grid.RowSpan" Value="4" />
+                                <Setter Property="Grid.RowSpan" Value="5" />
                             </DataTrigger>
                         </Style.Triggers>
                     </Style>
@@ -2129,7 +2250,7 @@
                         <TextBlock DockPanel.Dock="Top"
                                    Text="{DynamicResource Str.Sidebar.LibrariesHeader}"
                                    FontFamily="{StaticResource MonoFontFamily}"
-                                   FontSize="9.5"
+                                   FontSize="11"
                                    FontWeight="Bold"
                                    Foreground="{DynamicResource ForegroundVariantBrush}"
                                    Margin="12,11,12,5">
@@ -2274,13 +2395,28 @@
                             <Grid Grid.Column="0" Margin="0,0,8,0">
                                 <TextBox x:Name="SearchInputBox"
                                          Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}"
-                                         Style="{StaticResource SurfaceTextBoxStyle}"
                                          InputMethod.IsInputMethodEnabled="True"
                                          Height="32"
-                                         Padding="30,4,52,4"
+                                         Padding="30,4,72,4"
                                          FontSize="12"
+                                         PreviewKeyDown="OnSearchInputPreviewKeyDown"
                                          automation:AutomationProperties.AutomationId="SearchInput"
-                                         automation:AutomationProperties.Name="Search" />
+                                         automation:AutomationProperties.Name="Search">
+                                    <TextBox.Style>
+                                        <Style TargetType="TextBox" BasedOn="{StaticResource SurfaceTextBoxStyle}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsChordExpressionQuery}" Value="True">
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource AccentPrimaryBrush}" />
+                                                    <Setter Property="FontFamily" Value="{StaticResource MonoFontFamily}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding HasChordValidationError}" Value="True">
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource DestructiveBrush}" />
+                                                    <Setter Property="BorderThickness" Value="1.5" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBox.Style>
+                                </TextBox>
                                 <TextBlock Text="&#xE721;"
                                            FontFamily="Segoe MDL2 Assets"
                                            FontSize="11.5"
@@ -2289,12 +2425,13 @@
                                            HorizontalAlignment="Left"
                                            VerticalAlignment="Center"
                                            Margin="10,0,0,0" />
-                                <TextBlock Text="{DynamicResource Str.Search.Placeholder}"
+                                <TextBlock Text="{DynamicResource Str.Search.PlaceholderV4}"
                                            IsHitTestVisible="False"
                                            Foreground="{DynamicResource ForegroundVariantBrush}"
                                            FontSize="11.5"
+                                           TextTrimming="CharacterEllipsis"
                                            VerticalAlignment="Center"
-                                           Margin="31,0,52,0">
+                                           Margin="31,0,58,0">
                                     <TextBlock.Style>
                                         <Style TargetType="TextBlock">
                                             <Setter Property="Visibility" Value="Collapsed" />
@@ -2306,27 +2443,62 @@
                                         </Style>
                                     </TextBlock.Style>
                                 </TextBlock>
-                                <!-- Subtle Ctrl+F Keycap Hint Inside Empty Search Field -->
+                                <!-- Inline Expression Mode Semantic Tag when typing expression prefix -->
+                                <Border HorizontalAlignment="Right"
+                                        VerticalAlignment="Center"
+                                        Margin="0,0,28,0"
+                                        CornerRadius="4"
+                                        Padding="5,1"
+                                        IsHitTestVisible="False"
+                                        Background="{DynamicResource AccentSoftBrush}"
+                                        BorderBrush="{DynamicResource AccentBorderBrush}"
+                                        BorderThickness="1"
+                                        Visibility="{Binding IsChordExpressionQuery, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock Text="{Binding ChordModeSemanticLabel}"
+                                               FontFamily="{StaticResource MonoFontFamily}"
+                                               FontSize="11"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource AccentTextBrush}" />
+                                </Border>
+                                <!-- Subtle Ctrl+F Keycap Hint Inside Empty Search Field (Hidden whenever SearchQuery is non-empty!) -->
                                 <Border HorizontalAlignment="Right"
                                         VerticalAlignment="Center"
                                         Margin="0,0,7,0"
-                                        IsHitTestVisible="False"
-                                        Style="{StaticResource KeycapBorderStyle}">
-                                    <Border.Visibility>
-                                        <Binding Path="IsSearchOrFilterActive" Converter="{StaticResource InvBoolToVis}" />
-                                    </Border.Visibility>
-                                    <TextBlock Text="Ctrl+F" Style="{StaticResource KeycapTextStyle}" FontSize="9.5" />
+                                        IsHitTestVisible="False">
+                                    <Border.Style>
+                                        <Style TargetType="Border" BasedOn="{StaticResource KeycapBorderStyle}">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding SearchQuery}" Value="">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <TextBlock Text="Ctrl+F" Style="{StaticResource KeycapTextStyle}" FontSize="11" />
                                 </Border>
                                 <Button Content="✕"
-                                        Style="{StaticResource GhostIconButtonStyle}"
                                         HorizontalAlignment="Right"
                                         VerticalAlignment="Center"
                                         Margin="0,0,4,0"
                                         Padding="5,2"
                                         FontSize="11"
-                                        Visibility="{Binding IsSearchOrFilterActive, Converter={StaticResource BoolToVis}}"
                                         Command="{Binding ClearSearchCommand}"
-                                        automation:AutomationProperties.AutomationId="ClearSearchButton" />
+                                        automation:AutomationProperties.AutomationId="ClearSearchButton">
+                                    <Button.Style>
+                                        <Style TargetType="Button" BasedOn="{StaticResource GhostIconButtonStyle}">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsSearchOrFilterActive}" Value="True">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding IsChordExpressionQuery}" Value="True">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                </Button>
                             </Grid>
 
                             <Button Grid.Column="1"
@@ -2428,8 +2600,309 @@
                 </Border>
             </infra:AutomationGroupControl>
 
-            <!-- CARTRIDGE BAY WORKSPACE + FLOATING OBSIDIAN LAUNCH DOCK + SQUIRCLE FAB (Col 1, Row 5..6) -->
-            <Grid Grid.Column="1" Grid.Row="5" Grid.RowSpan="2">
+            <!-- ON-DEMAND MAGNETIC CHORD ASSEMBLY RAIL (Row 5 Col 1 in SingleColumn | Row 4 Col 1 in Split) -->
+            <infra:AutomationGroupControl automation:AutomationProperties.AutomationId="ChordAssemblyRail"
+                                          automation:AutomationProperties.Name="Chord Assembly Rail">
+                <infra:AutomationGroupControl.Style>
+                    <Style TargetType="infra:AutomationGroupControl">
+                        <Setter Property="Grid.Column" Value="1" />
+                        <Setter Property="Grid.Row" Value="5" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsSplitSidebarActive}" Value="True">
+                                <Setter Property="Grid.Column" Value="1" />
+                                <Setter Property="Grid.Row" Value="4" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </infra:AutomationGroupControl.Style>
+                <Border Background="{DynamicResource SurfaceBrush}"
+                        BorderThickness="0,0,0,1">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsChordRailExpanded}" Value="True">
+                                    <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
+                                    <Setter Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding HasChordValidationError}" Value="True">
+                                    <Setter Property="Background" Value="{DynamicResource DestructiveSoftBrush}" />
+                                    <Setter Property="BorderBrush" Value="{DynamicResource DestructiveBrush}" />
+                                    <Setter Property="BorderThickness" Value="0,0,0,1.5" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <StackPanel>
+                        <!-- Dormant Quiet Single-Line Strip (Shown at Rest When No Chord Active) -->
+                        <Grid Visibility="{Binding IsChordRailExpanded, Converter={StaticResource InvBoolToVis}}"
+                              Margin="14,5,14,5">
+                            <TextBlock Text="{DynamicResource Str.Chord.IdleHint}"
+                                       FontSize="11"
+                                       Foreground="{DynamicResource ForegroundVariantBrush}"
+                                       TextTrimming="CharacterEllipsis"
+                                       VerticalAlignment="Center" />
+                        </Grid>
+
+                        <!-- Active Responsive Magnetic Chord Rail (WrapPanel ensures 3+ chips + < > x buttons NEVER clip at 800x960 or 560x560!) -->
+                        <Grid Visibility="{Binding IsChordRailExpanded, Converter={StaticResource BoolToVis}}"
+                              Margin="14,7,14,7">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <!-- Mode Switcher Pill (Multimodal / Standard / PlainText) -->
+                            <Button Grid.Row="0"
+                                    Grid.Column="0"
+                                    Style="{StaticResource V4SecondaryButtonStyle}"
+                                    Padding="8,4"
+                                    Margin="0,2,8,2"
+                                    VerticalAlignment="Top"
+                                    Command="{Binding CycleChordModeCommand}"
+                                    ToolTip="{Binding ChordModeSemanticLabel}"
+                                    automation:AutomationProperties.AutomationId="ChordModeButton"
+                                    automation:AutomationProperties.Name="{Binding ChordModePrefix}">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="{Binding ChordModePrefix}"
+                                               FontFamily="{StaticResource MonoFontFamily}"
+                                               FontSize="12"
+                                               FontWeight="Bold"
+                                               Foreground="{DynamicResource AccentTextBrush}"
+                                               Margin="0,0,5,0"
+                                               VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding ChordModeSemanticLabel}"
+                                               FontSize="11"
+                                               Foreground="{DynamicResource ForegroundSecondaryBrush}"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+
+                            <!-- Wrapping Reorderable Chord Nodes Track (Capped Height with Vertical Scroll; Zero Horizontal Clipping!) -->
+                            <ScrollViewer MaxHeight="92"
+                                          HorizontalScrollBarVisibility="Disabled"
+                                          VerticalScrollBarVisibility="Auto"
+                                          VerticalAlignment="Center">
+                                <ScrollViewer.Style>
+                                    <Style TargetType="ScrollViewer">
+                                        <Setter Property="Grid.Row" Value="0" />
+                                        <Setter Property="Grid.Column" Value="1" />
+                                        <Setter Property="Grid.ColumnSpan" Value="1" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsCompactWindow}" Value="True">
+                                                <Setter Property="Grid.ColumnSpan" Value="2" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ScrollViewer.Style>
+                                <ItemsControl ItemsSource="{Binding ChordNodes}"
+                                              automation:AutomationProperties.AutomationId="ChordTrack">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate><WrapPanel Orientation="Horizontal" VerticalAlignment="Center" /></ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,0,2">
+                                                <TextBlock Text="+"
+                                                           Visibility="{Binding ShowLeadingPlus, Converter={StaticResource BoolToVis}}"
+                                                           FontFamily="{StaticResource MonoFontFamily}"
+                                                           FontSize="12"
+                                                           FontWeight="Bold"
+                                                           Foreground="{DynamicResource ForegroundVariantBrush}"
+                                                           VerticalAlignment="Center"
+                                                           Margin="5,0,5,0" />
+                                                <Border CornerRadius="6"
+                                                        BorderThickness="1"
+                                                        Padding="6,2.5"
+                                                        MouseEnter="OnChordNodeMouseEnter"
+                                                        MouseLeave="OnChordNodeMouseLeave">
+                                                    <Border.Style>
+                                                        <Style TargetType="Border">
+                                                            <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsValid}" Value="False">
+                                                                    <Setter Property="Background" Value="{DynamicResource DestructiveSoftBrush}" />
+                                                                    <Setter Property="BorderBrush" Value="{DynamicResource DestructiveBrush}" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Border.Style>
+                                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding IndexLabel}"
+                                                                   FontFamily="{StaticResource MonoFontFamily}"
+                                                                   FontSize="11"
+                                                                   FontWeight="Bold"
+                                                                   Margin="0,0,4,0"
+                                                                   VerticalAlignment="Center">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock">
+                                                                    <Setter Property="Foreground" Value="{DynamicResource AccentTextBrush}" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsValid}" Value="False">
+                                                                            <Setter Property="Foreground" Value="{DynamicResource DestructiveBrush}" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
+                                                        <TextBlock Text="{Binding ModalityLabel}"
+                                                                   FontFamily="{StaticResource MonoFontFamily}"
+                                                                   FontSize="11"
+                                                                   Foreground="{DynamicResource ForegroundVariantBrush}"
+                                                                   Margin="0,0,4,0"
+                                                                   VerticalAlignment="Center" />
+                                                        <TextBlock Text="{Binding DisplayToken}"
+                                                                   FontFamily="{StaticResource MonoFontFamily}"
+                                                                   FontSize="11.5"
+                                                                   FontWeight="SemiBold"
+                                                                   MaxWidth="96"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   VerticalAlignment="Center">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock">
+                                                                    <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsValid}" Value="False">
+                                                                            <Setter Property="Foreground" Value="{DynamicResource DestructiveBrush}" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
+                                                        <Button Content="‹"
+                                                                Style="{StaticResource ChordMiniOpButtonStyle}"
+                                                                IsEnabled="{Binding CanMoveLeft}"
+                                                                Margin="4,0,0,0"
+                                                                ToolTip="{DynamicResource Str.Chord.MoveLeftTooltip}"
+                                                                Command="{Binding DataContext.MoveChordNodeLeftCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding}" />
+                                                        <Button Content="›"
+                                                                Style="{StaticResource ChordMiniOpButtonStyle}"
+                                                                IsEnabled="{Binding CanMoveRight}"
+                                                                ToolTip="{DynamicResource Str.Chord.MoveRightTooltip}"
+                                                                Command="{Binding DataContext.MoveChordNodeRightCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding}" />
+                                                        <Button Content="×"
+                                                                Style="{StaticResource ChordMiniOpButtonStyle}"
+                                                                ToolTip="{DynamicResource Str.Chord.RemoveTooltip}"
+                                                                Command="{Binding DataContext.RemoveChordNodeCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding}" />
+                                                    </StackPanel>
+                                                </Border>
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+
+                            <!-- Chord Rail Actions (K1 Arbitrated Primary Launch CTA + Queue + Clear; Moves to Row 1 on Compact <680px!) -->
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Top">
+                                <StackPanel.Style>
+                                    <Style TargetType="StackPanel">
+                                        <Setter Property="Grid.Row" Value="0" />
+                                        <Setter Property="Grid.Column" Value="2" />
+                                        <Setter Property="Grid.ColumnSpan" Value="1" />
+                                        <Setter Property="HorizontalAlignment" Value="Right" />
+                                        <Setter Property="Margin" Value="8,2,0,2" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsCompactWindow}" Value="True">
+                                                <Setter Property="Grid.Row" Value="1" />
+                                                <Setter Property="Grid.Column" Value="0" />
+                                                <Setter Property="Grid.ColumnSpan" Value="3" />
+                                                <Setter Property="HorizontalAlignment" Value="Right" />
+                                                <Setter Property="Margin" Value="0,6,0,0" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </StackPanel.Style>
+                                <Button x:Name="ChordFireButton"
+                                        Content="{Binding ChordLaunchButtonText}"
+                                        Padding="10,4.5"
+                                        FontSize="11.5"
+                                        Margin="0,0,5,0"
+                                        IsEnabled="{Binding CanLaunchChord}"
+                                        Command="{Binding LaunchChordCommand}"
+                                        ToolTip="{Binding ChordLaunchButtonText}"
+                                        automation:AutomationProperties.AutomationId="ChordFireButton"
+                                        automation:AutomationProperties.Name="{Binding ChordLaunchButtonText}">
+                                    <Button.Style>
+                                        <Style TargetType="Button" BasedOn="{StaticResource V4SecondaryButtonStyle}">
+                                            <Setter Property="Template">
+                                                <Setter.Value>
+                                                    <ControlTemplate TargetType="Button">
+                                                        <Border x:Name="Bd"
+                                                                Background="{TemplateBinding Background}"
+                                                                BorderBrush="{TemplateBinding BorderBrush}"
+                                                                BorderThickness="{TemplateBinding BorderThickness}"
+                                                                CornerRadius="7"
+                                                                Padding="{TemplateBinding Padding}">
+                                                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                        </Border>
+                                                    </ControlTemplate>
+                                                </Setter.Value>
+                                            </Setter>
+                                            <Style.Triggers>
+                                                <MultiDataTrigger>
+                                                    <MultiDataTrigger.Conditions>
+                                                        <Condition Binding="{Binding IsChordRailPrimaryCta}" Value="True" />
+                                                        <Condition Binding="{Binding CanLaunchChord}" Value="True" />
+                                                    </MultiDataTrigger.Conditions>
+                                                    <Setter Property="Background" Value="{DynamicResource AccentPrimaryBrush}" />
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource AccentPrimaryBrush}" />
+                                                    <Setter Property="Foreground" Value="{DynamicResource AccentForegroundBrush}" />
+                                                    <Setter Property="FontWeight" Value="SemiBold" />
+                                                </MultiDataTrigger>
+                                                <DataTrigger Binding="{Binding HasChordValidationError}" Value="True">
+                                                    <Setter Property="Background" Value="{DynamicResource DestructiveSoftBrush}" />
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource DestructiveBrush}" />
+                                                    <Setter Property="Foreground" Value="{DynamicResource DestructiveBrush}" />
+                                                    <Setter Property="FontWeight" Value="SemiBold" />
+                                                    <Setter Property="Opacity" Value="1.0" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                </Button>
+                                <Button Content="{DynamicResource Str.Chord.ToQueue}"
+                                        Style="{StaticResource V4SecondaryButtonStyle}"
+                                        Padding="8,4.5"
+                                        FontSize="11.5"
+                                        Margin="0,0,5,0"
+                                        IsEnabled="{Binding CanLaunchChord}"
+                                        Command="{Binding EnqueueChordToPasteStackCommand}"
+                                        ToolTip="{DynamicResource Str.Chord.ToQueueTooltip}"
+                                        automation:AutomationProperties.AutomationId="ChordToQueueButton" />
+                                <Button Content="{DynamicResource Str.Clear}"
+                                        Style="{StaticResource V4SecondaryButtonStyle}"
+                                        Padding="8,4.5"
+                                        FontSize="11.5"
+                                        Command="{Binding ClearChordRailCommand}"
+                                        automation:AutomationProperties.AutomationId="ChordClearButton" />
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- Red Hard Validation Block Message Banner -->
+                        <Border Visibility="{Binding HasChordValidationError, Converter={StaticResource BoolToVis}}"
+                                Padding="14,4,14,6"
+                                automation:AutomationProperties.AutomationId="ChordErrorBanner">
+                            <TextBlock Text="{Binding ChordErrorMessage}"
+                                       FontSize="11.5"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource DestructiveBrush}"
+                                       TextWrapping="Wrap" />
+                        </Border>
+                    </StackPanel>
+                </Border>
+            </infra:AutomationGroupControl>
+
+            <!-- WORKSPACE + FLOATING OBSIDIAN LAUNCH DOCK + NEUTRAL SQUIRCLE FAB (Col 1, Row 6..7) -->
+            <Grid Grid.Column="1" Grid.Row="6" Grid.RowSpan="2">
                 <ListBox x:Name="ContentListBox"
                          ItemsSource="{Binding ContentList}"
                          Style="{StaticResource SkinAdaptiveContentListBoxStyle}"
@@ -2488,13 +2961,13 @@
                                                            TextTrimming="CharacterEllipsis"
                                                            FontFamily="{StaticResource MonoFontFamily}"
                                                            Typography.NumeralAlignment="Tabular"
-                                                           FontSize="10.5"
+                                                           FontSize="11"
                                                            FontWeight="Bold"
                                                            Foreground="#FFAB8E" />
                                             </Border>
                                             <TextBlock Text="→"
                                                        Visibility="{Binding ShowArrow, Converter={StaticResource BoolToVis}}"
-                                                       FontSize="10"
+                                                       FontSize="11"
                                                        Foreground="{DynamicResource OledMutedBrush}"
                                                        VerticalAlignment="Center"
                                                        Margin="4,0" />
@@ -2505,16 +2978,18 @@
 
                             <Border Width="1" Height="16" Background="#28FFFFFF" Margin="4,2,8,2" VerticalAlignment="Center" />
 
-                            <Button Style="{StaticResource TactileSignalButtonStyle}"
+                            <!-- Calm Obsidian Button (K1: Never Competes with ChordFireButton Solid Terracotta Primary CTA!) -->
+                            <Button Style="{StaticResource ObsidianGhostButtonStyle}"
                                     Padding="10,4.5"
                                     FontSize="11.5"
+                                    FontWeight="SemiBold"
                                     Margin="0,2,6,2"
                                     Command="{Binding InsertSelectedCommand}"
                                     automation:AutomationProperties.AutomationId="DockInsertSelectedButton"
                                     automation:AutomationProperties.Name="{Binding DockInsertButtonText}">
                                 <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="&#xE945;" FontFamily="Segoe MDL2 Assets" FontSize="10.5" VerticalAlignment="Center" Margin="0,0,4,0" />
-                                    <TextBlock Text="{Binding DockInsertButtonText}" VerticalAlignment="Center" />
+                                    <TextBlock Text="&#xE945;" FontFamily="Segoe MDL2 Assets" FontSize="11" Foreground="{DynamicResource OledAmberLedBrush}" VerticalAlignment="Center" Margin="0,0,4,0" />
+                                    <TextBlock Text="{Binding DockInsertButtonText}" Foreground="{DynamicResource OledForegroundBrush}" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
 
@@ -2588,35 +3063,360 @@
                         automation:AutomationProperties.AutomationId="CreateContentButton" />
             </Grid>
 
-            <!-- ROW 7: MINIMAL 28px KEYCAP BOTTOM STATUS BAR (Zero verbose tutorial sentences!) -->
-            <infra:AutomationGroupControl Grid.Row="7"
+            <!-- ROW 8: EXPANDABLE BOTTOM PASTE STACK FIFO BAR (Visible When Armed or Exhausted; Never Loops!) -->
+            <infra:AutomationGroupControl Grid.Row="8"
+                                          Grid.Column="0"
+                                          Grid.ColumnSpan="2"
+                                          Visibility="{Binding IsPasteStackBarVisible, Converter={StaticResource BoolToVis}}"
+                                          automation:AutomationProperties.AutomationId="PasteStackBar"
+                                          automation:AutomationProperties.Name="Paste Stack FIFO Bar">
+                <Border Background="{DynamicResource CardBackgroundBrush}"
+                        BorderBrush="{DynamicResource BorderStrongBrush}"
+                        BorderThickness="0,1,0,0"
+                        Padding="14,7">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
+                            <TextBlock Text="{Binding PasteStackStatusText}"
+                                       FontFamily="{StaticResource MonoFontFamily}"
+                                       FontSize="11.5"
+                                       FontWeight="SemiBold"
+                                       VerticalAlignment="Center">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Foreground" Value="{DynamicResource AccentTextBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsPasteStackExhausted}" Value="True">
+                                                <Setter Property="Foreground" Value="{DynamicResource WarningBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </StackPanel>
+
+                        <ScrollViewer Grid.Column="1"
+                                      HorizontalScrollBarVisibility="Auto"
+                                      VerticalScrollBarVisibility="Disabled"
+                                      VerticalAlignment="Center">
+                            <ItemsControl ItemsSource="{Binding PasteStackSlots}"
+                                          automation:AutomationProperties.AutomationId="PasteStackSlots">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate><StackPanel Orientation="Horizontal" VerticalAlignment="Center" /></ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border CornerRadius="5"
+                                                BorderThickness="1"
+                                                Padding="7,2.5"
+                                                Margin="0,0,6,0">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsNext}" Value="True">
+                                                            <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource AccentPrimaryBrush}" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding IsDone}" Value="True">
+                                                            <Setter Property="Opacity" Value="0.55" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding SlotText}"
+                                                           FontFamily="{StaticResource MonoFontFamily}"
+                                                           FontSize="11"
+                                                           FontWeight="SemiBold">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsNext}" Value="True">
+                                                                    <Setter Property="Foreground" Value="{DynamicResource AccentTextBrush}" />
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding IsDone}" Value="True">
+                                                                    <Setter Property="TextDecorations" Value="Strikethrough" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                            <!-- K1 Arbitrated Paste Stack Pop CTA (Terracotta ONLY when PasteStack Armed & ChordRail Dormant!) -->
+                            <Button x:Name="PasteStackPopButton"
+                                    Content="{Binding PasteStackPopButtonText}"
+                                    Padding="10,4"
+                                    FontSize="11.5"
+                                    Margin="0,0,5,0"
+                                    IsEnabled="{Binding CanPopPasteStack}"
+                                    Command="{Binding PopPasteStackNextCommand}"
+                                    automation:AutomationProperties.AutomationId="PasteStackPopButton"
+                                    automation:AutomationProperties.Name="{Binding PasteStackPopButtonText}">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource V4SecondaryButtonStyle}">
+                                        <Style.Triggers>
+                                            <MultiDataTrigger>
+                                                <MultiDataTrigger.Conditions>
+                                                    <Condition Binding="{Binding IsPasteStackPrimaryCta}" Value="True" />
+                                                    <Condition Binding="{Binding CanPopPasteStack}" Value="True" />
+                                                </MultiDataTrigger.Conditions>
+                                                <Setter Property="Background" Value="{DynamicResource AccentPrimaryBrush}" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource AccentPrimaryBrush}" />
+                                                <Setter Property="Foreground" Value="{DynamicResource AccentForegroundBrush}" />
+                                                <Setter Property="FontWeight" Value="SemiBold" />
+                                            </MultiDataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+
+                            <Button Content="{DynamicResource Str.PasteStack.Reset}"
+                                    Style="{StaticResource V4SecondaryButtonStyle}"
+                                    Padding="8,4"
+                                    FontSize="11.5"
+                                    Margin="0,0,5,0"
+                                    Visibility="{Binding IsPasteStackExhausted, Converter={StaticResource BoolToVis}}"
+                                    Command="{Binding ResetPasteStackCommand}"
+                                    automation:AutomationProperties.AutomationId="PasteStackResetButton" />
+
+                            <Button Content="{DynamicResource Str.PasteStack.Clear}"
+                                    Style="{StaticResource V4SecondaryButtonStyle}"
+                                    Padding="8,4"
+                                    FontSize="11.5"
+                                    Command="{Binding ClearPasteStackCommand}"
+                                    automation:AutomationProperties.AutomationId="PasteStackClearButton" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </infra:AutomationGroupControl>
+
+            <!-- ROW 9: K8 STRICT 4-DIMENSION DECOUPLED STATUS BAR (All FontSize >= 11px!) -->
+            <infra:AutomationGroupControl Grid.Row="9"
                                           Grid.Column="0"
                                           Grid.ColumnSpan="2"
                                           automation:AutomationProperties.AutomationId="BottomStatusBar"
                                           automation:AutomationProperties.Name="Status Bar">
-                <Border Height="28"
+                <Border Height="30"
                         Background="{DynamicResource SurfaceBrush}"
                         BorderBrush="{DynamicResource BorderSubtleBrush}"
                         BorderThickness="0,1,0,0"
-                        Padding="14,0">
-                    <DockPanel VerticalAlignment="Center">
-                        <TextBlock DockPanel.Dock="Right"
+                        Padding="12,0">
+                    <Grid VerticalAlignment="Center">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <!-- Dim 1: Capture Status (Listening / Paused / Faulted / Unknown) -->
+                        <Button Grid.Column="0"
+                                Style="{StaticResource GhostIconButtonStyle}"
+                                Padding="5,2"
+                                Margin="0,0,8,0"
+                                Command="{Binding ToggleClipboardMonitoringCommand}"
+                                ToolTip="{Binding ClipboardMonitorStatusText}"
+                                automation:AutomationProperties.AutomationId="K8CaptureStatusButton"
+                                automation:AutomationProperties.Name="{Binding CaptureStatusText}">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Ellipse Width="6.5" Height="6.5" Margin="0,0,5,0" VerticalAlignment="Center">
+                                    <Ellipse.Style>
+                                        <Style TargetType="Ellipse">
+                                            <Setter Property="Fill" Value="{DynamicResource ForegroundVariantBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsCaptureListening}" Value="True">
+                                                    <Setter Property="Fill" Value="{DynamicResource SuccessBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding IsCapturePaused}" Value="True">
+                                                    <Setter Property="Fill" Value="{DynamicResource WarningBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding IsCaptureFaulted}" Value="True">
+                                                    <Setter Property="Fill" Value="{DynamicResource DestructiveBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Ellipse.Style>
+                                </Ellipse>
+                                <TextBlock Text="{Binding CaptureStatusText}"
+                                           FontSize="11"
+                                           FontWeight="SemiBold"
+                                           VerticalAlignment="Center">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="{DynamicResource ForegroundSecondaryBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsCaptureListening}" Value="True">
+                                                    <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding IsCapturePaused}" Value="True">
+                                                    <Setter Property="Foreground" Value="{DynamicResource WarningBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding IsCaptureFaulted}" Value="True">
+                                                    <Setter Property="Foreground" Value="{DynamicResource DestructiveBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </StackPanel>
+                        </Button>
+
+                        <!-- Dim 2: Privacy Shield (Decoupled from Capture State!) -->
+                        <Border Grid.Column="1"
+                                CornerRadius="4"
+                                Padding="6,1.5"
+                                Margin="0,0,8,0"
+                                VerticalAlignment="Center"
+                                automation:AutomationProperties.AutomationId="K8PrivacyStatusCell"
+                                automation:AutomationProperties.Name="{Binding PrivacyStatusText}">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="Background" Value="Transparent" />
+                                    <Setter Property="BorderBrush" Value="Transparent" />
+                                    <Setter Property="BorderThickness" Value="1" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsPrivacyBlocked}" Value="True">
+                                            <Setter Property="Background" Value="{DynamicResource DestructiveSoftBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource DestructiveBorderBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Ellipse Width="6" Height="6" Margin="0,0,5,0" VerticalAlignment="Center">
+                                    <Ellipse.Style>
+                                        <Style TargetType="Ellipse">
+                                            <Setter Property="Fill" Value="{DynamicResource ForegroundVariantBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsPrivacyBlocked}" Value="True">
+                                                    <Setter Property="Fill" Value="{DynamicResource DestructiveBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Ellipse.Style>
+                                </Ellipse>
+                                <TextBlock Text="{Binding PrivacyStatusText}"
+                                           FontSize="11"
+                                           FontWeight="Medium"
+                                           VerticalAlignment="Center">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="{DynamicResource ForegroundVariantBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsPrivacyBlocked}" Value="True">
+                                                    <Setter Property="Foreground" Value="{DynamicResource DestructiveBrush}" />
+                                                    <Setter Property="FontWeight" Value="SemiBold" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Dim 3: Paste Stack Queue Progress (Empty / Armed / Exhausted) -->
+                        <StackPanel Grid.Column="2"
+                                    Orientation="Horizontal"
+                                    VerticalAlignment="Center"
+                                    Margin="0,0,10,0"
+                                    automation:AutomationProperties.AutomationId="K8QueueStatusCell"
+                                    automation:AutomationProperties.Name="{Binding PasteStackStatusText}">
+                            <Border Width="48"
+                                    Height="4"
+                                    CornerRadius="2"
+                                    Background="{DynamicResource BorderSubtleBrush}"
+                                    Margin="0,0,6,0"
+                                    VerticalAlignment="Center">
+                                <Border HorizontalAlignment="Left"
+                                        Width="{Binding PasteStackProgressWidth}"
+                                        CornerRadius="2">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Background" Value="{DynamicResource AccentPrimaryBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsPasteStackExhausted}" Value="True">
+                                                    <Setter Property="Background" Value="{DynamicResource WarningBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                </Border>
+                            </Border>
+                            <TextBlock Text="{Binding PasteStackStatusText}"
+                                       FontFamily="{StaticResource MonoFontFamily}"
+                                       FontSize="11"
+                                       VerticalAlignment="Center">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Foreground" Value="{DynamicResource ForegroundVariantBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsPasteStackArmed}" Value="True">
+                                                <Setter Property="Foreground" Value="{DynamicResource AccentTextBrush}" />
+                                                <Setter Property="FontWeight" Value="SemiBold" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding IsPasteStackExhausted}" Value="True">
+                                                <Setter Property="Foreground" Value="{DynamicResource WarningBrush}" />
+                                                <Setter Property="FontWeight" Value="SemiBold" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </StackPanel>
+
+                        <!-- Dim 4: Original Clipboard Guard & Latest Execution Feedback -->
+                        <TextBlock Grid.Column="3"
+                                   Text="{Binding InsertionFeedbackText}"
+                                   FontSize="11"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,8,0"
+                                   automation:AutomationProperties.AutomationId="K8ClipboardGuardCell"
+                                   automation:AutomationProperties.Name="{Binding InsertionFeedbackText}">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Foreground" Value="{DynamicResource ForegroundVariantBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsInsertionConfirmed}" Value="True">
+                                            <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding IsInsertionDegraded}" Value="True">
+                                            <Setter Property="Foreground" Value="{DynamicResource WarningBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding IsInsertionBlocked}" Value="True">
+                                            <Setter Property="Foreground" Value="{DynamicResource DestructiveBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+
+                        <!-- Active Item Count -->
+                        <TextBlock Grid.Column="4"
                                    Text="{Binding ActiveItemCountText}"
                                    FontFamily="{StaticResource MonoFontFamily}"
                                    Typography.NumeralAlignment="Tabular"
-                                   FontSize="10.5"
+                                   FontSize="11"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource ForegroundVariantBrush}"
                                    VerticalAlignment="Center" />
-
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Border Style="{StaticResource KeycapBorderStyle}" Margin="0,0,4,0"><TextBlock Text="Insert" Style="{StaticResource KeycapTextStyle}" FontSize="9.5" /></Border>
-                            <Border Style="{StaticResource KeycapBorderStyle}" Margin="0,0,10,0"><TextBlock Text="Ctrl+Alt+I" Style="{StaticResource KeycapTextStyle}" FontSize="9.5" /></Border>
-                            <Border Style="{StaticResource KeycapBorderStyle}" Margin="0,0,4,0"><TextBlock Text="--" Style="{StaticResource KeycapTextStyle}" FontSize="9.5" /></Border>
-                            <Border Style="{StaticResource KeycapBorderStyle}" Margin="0,0,4,0"><TextBlock Text="=-" Style="{StaticResource KeycapTextStyle}" FontSize="9.5" /></Border>
-                            <Border Style="{StaticResource KeycapBorderStyle}"><TextBlock Text="*-" Style="{StaticResource KeycapTextStyle}" FontSize="9.5" /></Border>
-                        </StackPanel>
-                    </DockPanel>
+                    </Grid>
                 </Border>
             </infra:AutomationGroupControl>
         </Grid>
@@ -2644,10 +3444,10 @@
             </Grid>
         </infra:AutomationGroupControl>
 
-        <!-- Toast Notification Overlay -->
+        <!-- Toast Notification Overlay (Top-Center so it NEVER obscures SelectionCommandDock, PasteStackBar, or K8 Status Bar!) -->
         <StackPanel HorizontalAlignment="Center"
-                    VerticalAlignment="Bottom"
-                    Margin="20,0,20,38"
+                    VerticalAlignment="Top"
+                    Margin="20,56,20,0"
                     IsHitTestVisible="False"
                     automation:AutomationProperties.AutomationId="ToastOverlay">
             <ItemsControl ItemsSource="{Binding Toasts}">
@@ -2716,7 +3516,7 @@
                                         VerticalAlignment="Center">
                                     <TextBlock Text="ESC"
                                                FontFamily="{StaticResource MonoFontFamily}"
-                                               FontSize="10"
+                                               FontSize="11"
                                                FontWeight="Bold"
                                                Foreground="{DynamicResource OledForegroundBrush}" />
                                 </Border>
@@ -2818,7 +3618,7 @@
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>
 
-                                    <Border Background="{DynamicResource OverlayInputBufferBrush}"
+                                    <Border Background="#181D26"
                                             BorderBrush="{DynamicResource AccentSecondaryBrush}"
                                             BorderThickness="1.5"
                                             CornerRadius="6"
@@ -2940,7 +3740,7 @@
                                            Text="{Binding DraggedCardCountBadgeText}"
                                            FontFamily="{StaticResource MonoFontFamily}"
                                            Typography.NumeralAlignment="Tabular"
-                                           FontSize="10.5"
+                                           FontSize="11"
                                            FontWeight="Bold"
                                            Foreground="{DynamicResource AccentForegroundBrush}" />
                             </Border>
@@ -2954,7 +3754,7 @@
                                     VerticalAlignment="Center">
                                 <TextBlock Text="{Binding DragGhostPrimaryBadge}"
                                            FontFamily="{StaticResource MonoFontFamily}"
-                                           FontSize="10.5"
+                                           FontSize="11"
                                            FontWeight="Bold"
                                            MaxWidth="156"
                                            TextTrimming="CharacterEllipsis"
@@ -2990,7 +3790,7 @@
                             </Border.Style>
                             <TextBlock x:Name="DragGhostActionHintText"
                                        Text="{Binding DragGhostActionHint}"
-                                       FontSize="10.5"
+                                       FontSize="11"
                                        FontWeight="SemiBold"
                                        TextTrimming="CharacterEllipsis"
                                        MaxWidth="220">

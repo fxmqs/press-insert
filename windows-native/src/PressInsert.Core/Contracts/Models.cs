@@ -9,6 +9,7 @@ public static class PressInsertConstants
 {
     public const string AppIdentifier = "com.press-insert.desktop";
     public const string DatabaseFileName = "pi.db";
+    public const string OcrCacheFileName = "pi-ocr-cache.json";
     public const string DefaultClipboardLibraryName = "Clipboard History";
 
     public const string BackupsDirName = "backups";
@@ -41,6 +42,7 @@ public static class PressInsertConstants
     public const int MaxTemplateVariableNameLength = 32;
     public const int MaxTemplateValuesCount = 50;
     public const int MaxTemplateValueLength = 100_000;
+    public const int MaxCursorBacksteps = 512;
     public const int PendingTemplateJobTtlSeconds = 300;
     public const int QuickInsertNotFoundDebounceMs = 1000;
 
@@ -61,9 +63,32 @@ public static class PressInsertConstants
     public const string SettingContentSortDirection = "pi_content_sort_direction";
     public const string SettingStartMinimized = "pi_start_minimized";
     public const string SettingClipboardMonitoringEnabled = "pi_clipboard_monitoring_enabled";
+    public const string SettingPrivacyShieldEnabled = "pi_privacy_shield_enabled";
+    public const string SettingCaretAutocompleteEnabled = "pi_caret_autocomplete_enabled";
+    public const string SettingOcrIndexingEnabled = "pi_ocr_indexing_enabled";
+    public const string SettingIgnoredTriggerProcesses = "pi_ignored_trigger_processes";
+    public const string SettingIgnoredClipboardProcesses = "pi_ignored_clipboard_processes";
 
     public static readonly IReadOnlyList<string> TriggerPrefixes = ["*-", "--", "=-"];
     public static readonly IReadOnlyList<string> SupportedLocales = ["zh-CN", "zh-TW", "en", "ja", "ko"];
+
+    public static readonly IReadOnlyList<string> DefaultPasswordManagerProcesses =
+    [
+        "1Password.exe",
+        "Bitwarden.exe",
+        "KeePass.exe",
+        "KeePassXC.exe",
+        "Enpass.exe",
+        "Dashlane.exe",
+        "LastPass.exe",
+    ];
+
+    public static readonly IReadOnlyList<string> WindowsClipboardPrivacyFormats =
+    [
+        "ExcludeClipboardContentFromMonitorProcessing",
+        "CanIncludeInClipboardHistory",
+        "Clipboard Viewer Ignore",
+    ];
 
     public static readonly IReadOnlyList<string> WindowsTerminalExeNames =
     [
@@ -193,6 +218,35 @@ public enum MissingMediaPolicy
     BestEffort,
 }
 
+public enum TriggerMode
+{
+    Multimodal,
+    Standard,
+    PlainText,
+}
+
+public enum ClipboardCaptureStatus
+{
+    Unknown,
+    Listening,
+    Paused,
+    Faulted,
+}
+
+public enum ClipboardPrivacyStatus
+{
+    Unknown,
+    Ready,
+    Blocked,
+}
+
+public enum PasteStackPhase
+{
+    Empty,
+    Armed,
+    Exhausted,
+}
+
 // ---------------------------------------------------------------------------
 // Persisted records & CRUD inputs
 // ---------------------------------------------------------------------------
@@ -314,7 +368,15 @@ public sealed record RapidToken(
 public sealed record ParsedTriggerExpression(
     string Prefix,
     IReadOnlyList<RapidToken> Tokens,
-    int TriggerCharCount);
+    int TriggerCharCount)
+{
+    public TriggerMode Mode => Prefix switch
+    {
+        "*-" => TriggerMode.Multimodal,
+        "=-" => TriggerMode.PlainText,
+        _ => TriggerMode.Standard,
+    };
+}
 
 public sealed record InsertPart(
     InsertPartKind Kind,
@@ -322,7 +384,10 @@ public sealed record InsertPart(
 {
     public bool IsFile => Kind == InsertPartKind.FilePath;
 
-    public static InsertPart FromText(string text) => new(InsertPartKind.Text, text);
+    public int? CursorBacksteps { get; init; }
+
+    public static InsertPart FromText(string text, int? cursorBacksteps = null) =>
+        new(InsertPartKind.Text, text) { CursorBacksteps = cursorBacksteps };
 
     public static InsertPart FromFilePath(string filePath) => new(InsertPartKind.FilePath, filePath);
 }
@@ -341,6 +406,8 @@ public sealed record InsertExecutionPlan(
     IReadOnlyList<SkippedInsertPart> SkippedParts,
     bool HasFilePart)
 {
+    public int CursorBacksteps { get; init; }
+
     public bool IsEmpty => Steps.Count == 0;
 }
 
@@ -392,6 +459,85 @@ public sealed class MissingTemplateVariablesException(IReadOnlyList<string> miss
 {
     public IReadOnlyList<string> MissingVariables { get; } = missingVariables;
 }
+
+public sealed class ClipboardPrivacyBlockedEventArgs(
+    string reason,
+    string? sourceProcess,
+    DateTimeOffset timestamp) : EventArgs
+{
+    public string Reason { get; } = reason;
+    public string? SourceProcess { get; } = sourceProcess;
+    public DateTimeOffset Timestamp { get; } = timestamp;
+}
+
+public sealed class TriggerBufferChangedEventArgs(
+    string buffer,
+    TriggerMode? prefixMode,
+    nint foregroundHwnd) : EventArgs
+{
+    public string Buffer { get; } = buffer;
+    public TriggerMode? PrefixMode { get; } = prefixMode;
+    public nint ForegroundHwnd { get; } = foregroundHwnd;
+}
+
+public sealed record TemplateBuiltInContext(
+    string? OriginalClipboardText = null,
+    DateTimeOffset? Now = null);
+
+public sealed record TemplateRenderOutput(
+    string RenderedText,
+    int CursorBacksteps)
+{
+    public bool HasCursor => CursorBacksteps >= 0 && HasCursorMarker;
+    public bool HasCursorMarker { get; init; }
+}
+
+public sealed record TemplateVariableSpec(
+    string Name,
+    string? DefaultValue,
+    IReadOnlyList<string> Choices)
+{
+    public bool HasChoices => Choices.Count > 0;
+}
+
+public sealed record OrderedInsertPlanValidation(
+    bool IsValid,
+    TriggerMode Mode,
+    IReadOnlyList<RapidToken> Tokens,
+    IReadOnlyList<ContentRecord> ResolvedContents,
+    IReadOnlyList<string> SyntaxErrors,
+    IReadOnlyList<string> UnknownAliases)
+{
+    public bool HasErrors => SyntaxErrors.Count > 0 || UnknownAliases.Count > 0;
+}
+
+public sealed record DetectedColorSwatch(
+    string RawText,
+    string NormalizedHex,
+    byte R,
+    byte G,
+    byte B,
+    byte A);
+
+public sealed record OcrCacheEntry(
+    string FilePath,
+    long FileLength,
+    long LastWriteUtcTicks,
+    string ExtractedText,
+    long IndexedAtUtcTicks);
+
+public sealed record PasteStackEntry(
+    long ContentId,
+    ContentRecord Content,
+    TriggerMode Mode = TriggerMode.Standard);
+
+public sealed record PasteStackSnapshot(
+    PasteStackPhase Phase,
+    IReadOnlyList<PasteStackEntry> Entries,
+    int NextIndex,
+    int TotalCount,
+    int RemainingCount,
+    int PastedCount);
 
 // ---------------------------------------------------------------------------
 // Clipboard, archive, recovery & settings DTOs
