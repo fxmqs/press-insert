@@ -8,6 +8,7 @@
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
+        Foreground="{DynamicResource ForegroundBrush}"
         ResizeMode="NoResize"
         Topmost="True"
         ShowActivated="False"

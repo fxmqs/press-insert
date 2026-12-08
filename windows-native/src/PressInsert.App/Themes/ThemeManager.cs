@@ -119,12 +119,10 @@ public sealed class ThemeManager : IDisposable
         try
         {
 #pragma warning disable WPF0001
-            app.ThemeMode = mode switch
-            {
-                AppThemeMode.Light => WpfThemeMode.Light,
-                AppThemeMode.Dark => WpfThemeMode.Dark,
-                _ => WpfThemeMode.System,
-            };
+            // Lock Fluent ThemeMode to the resolved effective dark/light state so system popups
+            // and scrollbars never diverge from PressInsert's active palette.
+            _ = mode;
+            app.ThemeMode = isDark ? WpfThemeMode.Dark : WpfThemeMode.Light;
 #pragma warning restore WPF0001
         }
         catch (Exception ex)

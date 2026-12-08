@@ -68,12 +68,9 @@
                 <!-- Text / URL Preview -->
                 <TextBox Visibility="{Binding IsTextMode, Converter={StaticResource BoolToVis}}"
                          Text="{Binding TextPayload, Mode=OneWay}"
-                         IsReadOnly="True"
+                         Style="{StaticResource ReadOnlyTransparentTextBoxStyle}"
                          TextWrapping="Wrap"
                          VerticalScrollBarVisibility="Auto"
-                         Background="Transparent"
-                         BorderThickness="0"
-                         Foreground="{DynamicResource ForegroundBrush}"
                          FontFamily="{StaticResource MonoFontFamily}"
                          FontSize="12.5"
                          automation:AutomationProperties.AutomationId="PreviewTextBox" />
